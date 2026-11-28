@@ -41,6 +41,8 @@ import {
 import { HighwayAudioEngine } from './audio';
 import {
   getFacilityProfileAt,
+  getJctBranchEndS,
+  getJctBranchStartS,
   getJctCurveLength,
   getNextMilestoneAhead,
   getOffMainlineBounds,
@@ -951,14 +953,14 @@ export class HighwayEngine {
     }
   }
 
-  private resetTrafficPositions(baseS = this.playerS): void {
+  private resetTrafficPositions(baseS = this.playerS, minAheadM = 85): void {
     const preset = TRAFFIC_PRESETS[this.trafficDensity];
 
     this.sameDirPool.forEach((v, idx) => {
       if (idx < preset.sameDirCount) {
         const spec = TRAFFIC_SPECS[v.archetype];
         const lane = spec.preferredLanes[idx % spec.preferredLanes.length];
-        let candidateS = baseS + 85 + idx * (560 / preset.sameDirCount) + (Math.random() - 0.5) * 14;
+        let candidateS = baseS + minAheadM + idx * (560 / preset.sameDirCount) + (Math.random() - 0.5) * 14;
         for (let attempt = 0; attempt < 8; attempt++) {
           const conflict = this.sameDirPool.some(
             (other, j) =>
@@ -1004,7 +1006,7 @@ export class HighwayEngine {
     this.oncomingPool.forEach((v, idx) => {
       if (idx < preset.oncomingCount) {
         const lane = idx % 3;
-        let candidateS = baseS + 100 + idx * (620 / preset.oncomingCount);
+        let candidateS = baseS + Math.max(100, minAheadM) + idx * (620 / preset.oncomingCount);
         for (let attempt = 0; attempt < 8; attempt++) {
           const conflict = this.oncomingPool.some(
             (other, j) =>
@@ -1425,7 +1427,10 @@ export class HighwayEngine {
     this.lastTimeMs = now;
     const frameDt = Math.min(0.16, Math.max(0.001, rawDt));
 
-    let worldCenterS = this.jctState?.phase === 'viaduct' ? this.jctState.worldS : this.playerS;
+    let worldCenterS =
+      this.jctState?.phase === 'viaduct'
+        ? this.jctState.worldS + THREE.MathUtils.clamp(this.jctState.t, 0, 1) * 275
+        : this.playerS;
     let worldSpeedMs = this.playerSpeedMs;
 
     if (this.running) {
@@ -1452,7 +1457,10 @@ export class HighwayEngine {
         this.emitTelemetry(frameDt, physInfo);
       }
       this.updateCamera(frameDt);
-      worldCenterS = this.jctState?.phase === 'viaduct' ? this.jctState.worldS : this.playerS;
+      worldCenterS =
+        this.jctState?.phase === 'viaduct'
+          ? this.jctState.worldS + THREE.MathUtils.clamp(this.jctState.t, 0, 1) * 275
+          : this.playerS;
       worldSpeedMs = this.playerSpeedMs;
     } else if (this.attractMode) {
       const attractSpeedMs = 120 / 3.6;
@@ -1494,7 +1502,10 @@ export class HighwayEngine {
         inTunnel: false,
       });
       this.emitTelemetry(frameDt, { slipstream: false, tireSlip: 0, absActive: false });
-      worldCenterS = this.jctState?.phase === 'viaduct' ? this.jctState.worldS : this.playerS;
+      worldCenterS =
+        this.jctState?.phase === 'viaduct'
+          ? this.jctState.worldS + THREE.MathUtils.clamp(this.jctState.t, 0, 1) * 275
+          : this.playerS;
       worldSpeedMs = 0;
     }
 
@@ -2076,12 +2087,15 @@ export class HighwayEngine {
       this.jctState.t += (this.playerSpeedMs * dt) / jctLen;
       this.jctState.lateralOffset += this.playerLatVel * dt;
 
-      const viaductHalfBound = 3.6 - spec.HALF_WIDTH_M;
-      if (this.jctState.lateralOffset < -viaductHalfBound) {
-        this.jctState.lateralOffset = -viaductHalfBound;
+      const flareRaw = THREE.MathUtils.clamp((this.jctState.t - 0.84) / 0.16, 0, 1);
+      const flareW = flareRaw * flareRaw * (3 - 2 * flareRaw);
+      const viaductLeftBound = THREE.MathUtils.lerp(-3.6, EXPRESSWAY.ROAD_LEFT_EDGE + 0.35, flareW) + spec.HALF_WIDTH_M;
+      const viaductRightBound = THREE.MathUtils.lerp(3.6, EXPRESSWAY.ROAD_RIGHT_EDGE - 0.35, flareW) - spec.HALF_WIDTH_M;
+      if (this.jctState.lateralOffset < viaductLeftBound) {
+        this.jctState.lateralOffset = viaductLeftBound;
         this.handleBarrierCollision(-1, dt, false);
-      } else if (this.jctState.lateralOffset > viaductHalfBound) {
-        this.jctState.lateralOffset = viaductHalfBound;
+      } else if (this.jctState.lateralOffset > viaductRightBound) {
+        this.jctState.lateralOffset = viaductRightBound;
         this.handleBarrierCollision(1, dt, false);
       }
 
@@ -2091,17 +2105,25 @@ export class HighwayEngine {
         this.jctState = null;
       } else if (this.jctState.t >= 1.0) {
         const m = this.jctState.milestone;
+        const overT = this.jctState.t - 1.0;
+        const centerPose = sampleJctOverpassWorld(this.jctState.worldS, 1.0, 0);
+        const exitPose = sampleJctOverpassWorld(this.jctState.worldS, 1.0, this.jctState.lateralOffset);
         this.jctState.phase = 'highway';
-        this.world.setJctBranch(m);
-        this.playerS = 50;
-        this.playerLaneOffset = THREE.MathUtils.clamp(this.jctState.lateralOffset, -4.5, 4.5);
-        this.playerRelYaw = 0;
-        this.playerLatVel = 0;
+        this.world.setJctBranch(m, centerPose);
+
+        const fwdXZLen = Math.hypot(centerPose.fwdX, centerPose.fwdZ) || 1;
+        const forwardProgressM = overT * jctLen * (-centerPose.fwdZ / fwdXZLen);
+        this.playerS = -exitPose.z + forwardProgressM;
+        this.playerLaneOffset = THREE.MathUtils.clamp(
+          exitPose.x - roadCenterX(this.playerS),
+          -8.375 + spec.HALF_WIDTH_M + 0.35,
+          7.325 - spec.HALF_WIDTH_M - 0.35,
+        );
+        // Preserve heading, lateral momentum, and camera state for a 100% seamless continuous merge!
         this.inFreePlaza = false;
-        this.camInitialized = false;
         this.score += 500;
         this.audio.playChime('nearMiss');
-        this.resetTrafficPositions();
+        this.resetTrafficPositions(this.playerS, 230);
         this.pushSafetyBanner({
           title: `【${m.nameJa} 連絡道進入！ +500pts】`,
           body: `${m.branchNameJa} 方面へ接続する 5.0km JCT連絡自動車道へ進入しました！終点ゲートまで 5km 走れます。`,
@@ -2201,7 +2223,8 @@ export class HighwayEngine {
         this.playerLatVel = 0;
       }
 
-      this.playerS = Math.max(5, this.playerS + this.playerSpeedMs * dt);
+      const minBranchS = inJctHighway ? getJctBranchStartS() + 0.5 : 5;
+      this.playerS = Math.max(minBranchS, this.playerS + this.playerSpeedMs * dt);
       this.playerLaneOffset += this.playerLatVel * dt;
 
       if (inJctHighway && this.jctState) {
@@ -2218,7 +2241,7 @@ export class HighwayEngine {
         }
 
         if (
-          this.playerS >= JCT_BRANCH_LENGTH_M &&
+          this.playerS >= getJctBranchEndS() &&
           Math.abs(this.jctState.worldS - this.jctClearTriggeredForS) > 300
         ) {
           this.jctClearTriggeredForS = this.jctState.worldS;
@@ -3265,13 +3288,13 @@ export class HighwayEngine {
       : getOffMainlineBounds(this.playerS, this.playerLaneOffset);
 
     const jctBranchRemainingM = inJctBranch
-      ? Math.max(0, Math.round(JCT_BRANCH_LENGTH_M - this.playerS))
+      ? Math.max(0, Math.round(getJctBranchEndS() - this.playerS))
       : inViaduct
         ? Math.max(0, Math.round((1 - this.jctState!.t) * getJctCurveLength() + JCT_BRANCH_LENGTH_M))
         : 0;
 
     const kmPost = inJctBranch
-      ? this.playerS / 1000
+      ? Math.max(0, (this.playerS - getJctBranchStartS()) / 1000)
       : ROUTE_START_KM_POST + this.playerS / 1000;
     const activeFacilityKind =
       offBounds.activeSa && (offBounds.inSaApron || offBounds.inMergeLane)

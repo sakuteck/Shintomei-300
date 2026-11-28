@@ -30,22 +30,35 @@ import {
   updateLedBoardCanvas,
 } from './textures';
 
+export interface JctBranchAnchor {
+  x: number;
+  y: number;
+  z: number;
+  fwdX: number;
+  fwdY: number;
+  fwdZ: number;
+  s0: number;
+  dx0: number;
+  dy0: number;
+}
+
 let activeJctBranchMilestone: RouteMilestone | null = null;
 let activeJctBranchSeed = 0;
+let activeJctBranchAnchor: JctBranchAnchor | null = null;
 
 export function getActiveJctBranch(): RouteMilestone | null {
   return activeJctBranchMilestone;
 }
 
-export function roadCenterX(s: number): number {
-  if (activeJctBranchMilestone) {
-    return (
-      52 * Math.sin(s * 0.0018 + activeJctBranchSeed) +
-      24 * Math.cos(s * 0.00088 + activeJctBranchSeed * 0.5) -
-      52 * Math.sin(activeJctBranchSeed) -
-      24 * Math.cos(activeJctBranchSeed * 0.5)
-    );
-  }
+export function getJctBranchStartS(): number {
+  return activeJctBranchAnchor ? activeJctBranchAnchor.s0 : 0;
+}
+
+export function getJctBranchEndS(): number {
+  return (activeJctBranchAnchor ? activeJctBranchAnchor.s0 : 0) + JCT_BRANCH_LENGTH_M;
+}
+
+function mainRoadCenterX(s: number): number {
   return (
     46 * Math.sin(s * 0.00165) +
     28 * Math.cos(s * 0.00072) +
@@ -54,13 +67,7 @@ export function roadCenterX(s: number): number {
   );
 }
 
-export function roadCenterDX(s: number): number {
-  if (activeJctBranchMilestone) {
-    return (
-      52 * 0.0018 * Math.cos(s * 0.0018 + activeJctBranchSeed) -
-      24 * 0.00088 * Math.sin(s * 0.00088 + activeJctBranchSeed * 0.5)
-    );
-  }
+function mainRoadCenterDX(s: number): number {
   return (
     46 * 0.00165 * Math.cos(s * 0.00165) -
     28 * 0.00072 * Math.sin(s * 0.00072) +
@@ -68,18 +75,86 @@ export function roadCenterDX(s: number): number {
   );
 }
 
-export function roadElevationY(s: number): number {
-  if (activeJctBranchMilestone) {
-    return 9.5 * Math.sin(s * 0.0014) + 3.8 * Math.cos(s * 0.0031) - 3.8;
-  }
+function mainRoadElevationY(s: number): number {
   return 11 * Math.sin(s * 0.0013) + 4.5 * Math.cos(s * 0.0029) - 4.5;
 }
 
-export function roadElevationDY(s: number): number {
-  if (activeJctBranchMilestone) {
-    return 9.5 * 0.0014 * Math.cos(s * 0.0014) - 3.8 * 0.0031 * Math.sin(s * 0.0031);
-  }
+function mainRoadElevationDY(s: number): number {
   return 11 * 0.0013 * Math.cos(s * 0.0013) - 4.5 * 0.0029 * Math.sin(s * 0.0029);
+}
+
+function smoothBlend(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function smoothBlendDeriv(edge0: number, edge1: number, x: number): number {
+  if (x <= edge0 || x >= edge1) return 0;
+  const span = edge1 - edge0;
+  const t = (x - edge0) / span;
+  return (6 * t * (1 - t)) / span;
+}
+
+export function roadCenterX(s: number): number {
+  if (activeJctBranchMilestone && activeJctBranchAnchor) {
+    const a = activeJctBranchAnchor;
+    const u = s - a.s0;
+    if (u <= 0) return a.x + a.dx0 * u;
+    const w = smoothBlend(0, 240, u);
+    const fx =
+      50 * Math.sin(u * 0.0017 + activeJctBranchSeed) +
+      22 * Math.cos(u * 0.00085 + activeJctBranchSeed * 0.5) -
+      50 * Math.sin(activeJctBranchSeed) -
+      22 * Math.cos(activeJctBranchSeed * 0.5);
+    return a.x + a.dx0 * u + w * fx;
+  }
+  return mainRoadCenterX(s);
+}
+
+export function roadCenterDX(s: number): number {
+  if (activeJctBranchMilestone && activeJctBranchAnchor) {
+    const a = activeJctBranchAnchor;
+    const u = s - a.s0;
+    if (u <= 0) return a.dx0;
+    const w = smoothBlend(0, 240, u);
+    const dw = smoothBlendDeriv(0, 240, u);
+    const fx =
+      50 * Math.sin(u * 0.0017 + activeJctBranchSeed) +
+      22 * Math.cos(u * 0.00085 + activeJctBranchSeed * 0.5) -
+      50 * Math.sin(activeJctBranchSeed) -
+      22 * Math.cos(activeJctBranchSeed * 0.5);
+    const dfx =
+      50 * 0.0017 * Math.cos(u * 0.0017 + activeJctBranchSeed) -
+      22 * 0.00085 * Math.sin(u * 0.00085 + activeJctBranchSeed * 0.5);
+    return a.dx0 + dw * fx + w * dfx;
+  }
+  return mainRoadCenterDX(s);
+}
+
+export function roadElevationY(s: number): number {
+  if (activeJctBranchMilestone && activeJctBranchAnchor) {
+    const a = activeJctBranchAnchor;
+    const u = s - a.s0;
+    if (u <= 0) return a.y + a.dy0 * u;
+    const w = smoothBlend(0, 240, u);
+    const fy = 9.0 * Math.sin(u * 0.0014) + 3.6 * Math.cos(u * 0.0031) - 3.6;
+    return a.y + a.dy0 * u + w * fy;
+  }
+  return mainRoadElevationY(s);
+}
+
+export function roadElevationDY(s: number): number {
+  if (activeJctBranchMilestone && activeJctBranchAnchor) {
+    const a = activeJctBranchAnchor;
+    const u = s - a.s0;
+    if (u <= 0) return a.dy0;
+    const w = smoothBlend(0, 240, u);
+    const dw = smoothBlendDeriv(0, 240, u);
+    const fy = 9.0 * Math.sin(u * 0.0014) + 3.6 * Math.cos(u * 0.0031) - 3.6;
+    const dfy = 9.0 * 0.0014 * Math.cos(u * 0.0014) - 3.6 * 0.0031 * Math.sin(u * 0.0031);
+    return a.dy0 + dw * fy + w * dfy;
+  }
+  return mainRoadElevationDY(s);
 }
 
 export function getMilestoneNear(
@@ -533,15 +608,15 @@ export function sampleJctOverpassWorld(
   _jctPos.copy(localPt).addScaledVector(_jctRight, lateralOffset);
   _jctTan.copy(localTan);
 
-  const mYaw = -Math.atan2(roadCenterDX(milestoneWorldS), 1);
-  const mPitch = Math.atan(roadElevationDY(milestoneWorldS));
+  const mYaw = -Math.atan2(mainRoadCenterDX(milestoneWorldS), 1);
+  const mPitch = Math.atan(mainRoadElevationDY(milestoneWorldS));
   _jctEuler.set(mPitch, mYaw, 0, 'XYZ');
 
   _jctPos.applyEuler(_jctEuler);
   _jctTan.applyEuler(_jctEuler).normalize();
 
-  const mx = roadCenterX(milestoneWorldS);
-  const my = roadElevationY(milestoneWorldS);
+  const mx = mainRoadCenterX(milestoneWorldS);
+  const my = mainRoadElevationY(milestoneWorldS);
   const mz = -milestoneWorldS;
 
   return {
@@ -785,7 +860,8 @@ export function getOffMainlineBounds(
 
 export function isTunnelAt(s: number): boolean {
   if (activeJctBranchMilestone) {
-    return (s >= 1350 && s < 1830) || (s >= 3350 && s < 3830);
+    const u = s - (activeJctBranchAnchor?.s0 ?? 0);
+    return (u >= 1350 && u < 1830) || (u >= 3350 && u < 3830);
   }
   if (s < 650) return false;
   // Never spawn tunnels over JCT, IC, PA, or SA approaches
@@ -795,6 +871,12 @@ export function isTunnelAt(s: number): boolean {
 }
 
 function isSoundBarrierAt(s: number): boolean {
+  if (activeJctBranchMilestone) {
+    const u = s - (activeJctBranchAnchor?.s0 ?? 0);
+    if (u < 260 || isTunnelAt(s)) return false;
+    const mod = ((u % 1600) + 1600) % 1600;
+    return mod >= 200 && mod < 640;
+  }
   if (isTunnelAt(s) || getMilestoneNear(s, 390)) return false;
   const mod = ((s % 1600) + 1600) % 1600;
   return mod >= 200 && mod < 640;
@@ -826,6 +908,96 @@ function createRibbonGeometry(crossSectionCount: number): THREE.BufferGeometry {
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
+  return geo;
+}
+
+function createSculptedTreeTrunkGeo(height: number, baseRadius: number, topRadius: number, radialSegs = 14): THREE.BufferGeometry {
+  const profile: THREE.Vector2[] = [];
+  const rings = 9;
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    const y = t * height;
+    // Exposed root buttress flare near ground + natural slight taper bulge
+    const rootFlare = Math.pow(Math.max(0, 1 - t * 3.4), 2.1) * baseRadius * 0.65;
+    const r = THREE.MathUtils.lerp(baseRadius, topRadius, Math.pow(t, 0.78)) + rootFlare;
+    profile.push(new THREE.Vector2(Math.max(0.03, r), y));
+  }
+  const geo = new THREE.LatheGeometry(profile, radialSegs);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const t = Math.min(1, Math.max(0, vy / height));
+    const angle = Math.atan2(vz, vx);
+    const rootWeight = Math.pow(Math.max(0, 1 - t * 2.5), 1.6);
+    const flute = 1 + Math.sin(angle * 5 + t * 2.2) * 0.24 * rootWeight + Math.cos(angle * 7 - t * 6.0) * 0.06;
+    const bendX = Math.sin(t * Math.PI * 0.85) * 0.14;
+    const bendZ = Math.cos(t * Math.PI * 0.7) * 0.08 - 0.08;
+    pos.setXYZ(i, vx * flute + bendX, vy, vz * flute + bendZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createSculptedCedarCrownGeo(
+  radius: number,
+  height: number,
+  radialSegs: number,
+  heightSegs: number,
+  yOffset: number,
+  phase: number,
+): THREE.BufferGeometry {
+  // Organic bough-skirted conifer tier (scalloped branches + slight downward bough droop, never a rigid straight cone)
+  const geo = new THREE.ConeGeometry(radius, height, radialSegs, heightSegs, false);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const rHoriz = Math.hypot(vx, vz);
+    if (rHoriz < 0.001) {
+      // Slightly soften tip/bottom center
+      pos.setY(i, vy + yOffset + (vy > 0 ? 0.12 : 0.28));
+      continue;
+    }
+    const hNorm = Math.min(1, Math.max(0, (vy + height * 0.5) / height)); // 0 at skirt rim, 1 at tip
+    const angle = Math.atan2(vz, vx);
+    const lobe =
+      1.0 +
+      Math.sin(angle * 5 + phase + hNorm * 3.1) * 0.17 +
+      Math.cos(angle * 8 - phase * 1.3 + hNorm * 5.2) * 0.09;
+    // Slight concave fullness in mid-tier and bough droop at outer lower rim
+    const profileBulge = 1.0 + Math.sin(hNorm * Math.PI) * 0.18;
+    const rimDroop = Math.pow(1 - hNorm, 1.8) * (0.28 + 0.16 * Math.sin(angle * 5 + phase));
+    const scaleR = lobe * profileBulge;
+    pos.setXYZ(i, vx * scaleR, vy + yOffset - rimDroop, vz * scaleR);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createSculptedBroadleafCrownGeo(radius: number, yOffset: number): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(radius, 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const len = Math.hypot(vx, vy, vz) || 1;
+    const nx = vx / len;
+    const ny = vy / len;
+    const nz = vz / len;
+    const lobe =
+      1.0 +
+      Math.sin(nx * 4.2 + nz * 3.1) * 0.16 +
+      Math.cos(ny * 4.8 - nx * 2.7) * 0.14 +
+      Math.sin(nz * 5.6 + ny * 2.1) * 0.08;
+    // Slightly wider canopy & flatter underside
+    const squashY = ny < 0 ? 0.72 : 0.88;
+    pos.setXYZ(i, vx * lobe * 1.12, vy * lobe * squashY + yOffset, vz * lobe * 1.12);
+  }
+  geo.computeVertexNormals();
   return geo;
 }
 
@@ -872,10 +1044,13 @@ export class HighwayWorld {
   private gantries: { group: THREE.Group; sPos: number; lastBucket: number; lastMilestoneId: string }[] = [];
   private lamps: { group: THREE.Group; bulbMat: THREE.MeshStandardMaterial }[] = [];
 
-  // Instanced Rich Scenery Props
+  // Instanced Rich Scenery Props (High-Poly Multi-Species Forest)
   private treeTrunkMesh: THREE.InstancedMesh;
   private treeLowerCrownMesh: THREE.InstancedMesh;
+  private treeMidCrownMesh: THREE.InstancedMesh;
   private treeUpperCrownMesh: THREE.InstancedMesh;
+  private broadleafTrunkMesh: THREE.InstancedMesh;
+  private broadleafCrownMesh: THREE.InstancedMesh;
   private catsEyeMesh: THREE.InstancedMesh;
   private glarePaddleMesh: THREE.InstancedMesh;
   private delineatorMesh: THREE.InstancedMesh;
@@ -1616,37 +1791,66 @@ if (uUltraTerrainFx > 0.5) {
       this.lamps.push(lamp);
     }
 
-    // 9. Multi-part Instanced Japanese Cedar/Cypress Trees
-    const treeCount = 260;
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 3.2, 6);
-    trunkGeo.translate(0, 1.6, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3626, roughness: 0.95 });
+    // 9. High-Poly Multi-Species Instanced Forest (3-tier Sugi/Hinoki Cedars + Broadleaf Oaks)
+    const treeCount = 460;
+    const trunkGeo = createSculptedTreeTrunkGeo(4.8, 0.42, 0.16, 14);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.02 });
     this.treeTrunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
     this.treeTrunkMesh.frustumCulled = false;
     scene.add(this.treeTrunkMesh);
 
-    const lowerCrownGeo = new THREE.ConeGeometry(2.5, 6.8, 7);
-    lowerCrownGeo.translate(0, 5.8, 0);
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, envMapIntensity: 0.1 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, envMapIntensity: 0.12 });
+    const lowerCrownGeo = createSculptedCedarCrownGeo(2.85, 4.9, 18, 6, 4.7, 0.0);
     this.treeLowerCrownMesh = new THREE.InstancedMesh(lowerCrownGeo, crownMat, treeCount);
     this.treeLowerCrownMesh.frustumCulled = false;
     scene.add(this.treeLowerCrownMesh);
 
-    const upperCrownGeo = new THREE.ConeGeometry(1.75, 5.4, 7);
-    upperCrownGeo.translate(0, 8.8, 0);
+    const midCrownGeo = createSculptedCedarCrownGeo(2.22, 4.5, 18, 6, 7.2, 1.35);
+    this.treeMidCrownMesh = new THREE.InstancedMesh(midCrownGeo, crownMat, treeCount);
+    this.treeMidCrownMesh.frustumCulled = false;
+    scene.add(this.treeMidCrownMesh);
+
+    const upperCrownGeo = createSculptedCedarCrownGeo(1.42, 3.9, 16, 5, 9.6, 2.7);
     this.treeUpperCrownMesh = new THREE.InstancedMesh(upperCrownGeo, crownMat, treeCount);
     this.treeUpperCrownMesh.frustumCulled = false;
     scene.add(this.treeUpperCrownMesh);
 
+    const broadleafCount = 180;
+    const blTrunkGeo = createSculptedTreeTrunkGeo(3.6, 0.36, 0.19, 12);
+    this.broadleafTrunkMesh = new THREE.InstancedMesh(blTrunkGeo, trunkMat, broadleafCount);
+    this.broadleafTrunkMesh.frustumCulled = false;
+    scene.add(this.broadleafTrunkMesh);
+
+    const blCrownGeo = createSculptedBroadleafCrownGeo(2.55, 5.1);
+    this.broadleafCrownMesh = new THREE.InstancedMesh(blCrownGeo, crownMat, broadleafCount);
+    this.broadleafCrownMesh.frustumCulled = false;
+    scene.add(this.broadleafCrownMesh);
+
     const baseTreeColor = new THREE.Color();
+    const barkColor = new THREE.Color();
     for (let i = 0; i < treeCount; i++) {
-      baseTreeColor.setHSL(0.32 + (Math.random() - 0.5) * 0.05, 0.38 + Math.random() * 0.14, 0.17 + Math.random() * 0.09);
+      barkColor.setHSL(0.075 + (Math.random() - 0.5) * 0.02, 0.32 + Math.random() * 0.12, 0.18 + Math.random() * 0.07);
+      this.treeTrunkMesh.setColorAt(i, barkColor);
+
+      baseTreeColor.setHSL(0.32 + (Math.random() - 0.5) * 0.055, 0.38 + Math.random() * 0.16, 0.15 + Math.random() * 0.08);
       this.treeLowerCrownMesh.setColorAt(i, baseTreeColor);
-      baseTreeColor.offsetHSL(0, 0, 0.03);
+      baseTreeColor.offsetHSL(0.005, 0.02, 0.025);
+      this.treeMidCrownMesh.setColorAt(i, baseTreeColor);
+      baseTreeColor.offsetHSL(0.005, 0.02, 0.03);
       this.treeUpperCrownMesh.setColorAt(i, baseTreeColor);
     }
+    for (let i = 0; i < broadleafCount; i++) {
+      barkColor.setHSL(0.08 + (Math.random() - 0.5) * 0.025, 0.25 + Math.random() * 0.1, 0.22 + Math.random() * 0.07);
+      this.broadleafTrunkMesh.setColorAt(i, barkColor);
+      baseTreeColor.setHSL(0.28 + (Math.random() - 0.5) * 0.07, 0.42 + Math.random() * 0.18, 0.2 + Math.random() * 0.1);
+      this.broadleafCrownMesh.setColorAt(i, baseTreeColor);
+    }
+    if (this.treeTrunkMesh.instanceColor) this.treeTrunkMesh.instanceColor.needsUpdate = true;
     if (this.treeLowerCrownMesh.instanceColor) this.treeLowerCrownMesh.instanceColor.needsUpdate = true;
+    if (this.treeMidCrownMesh.instanceColor) this.treeMidCrownMesh.instanceColor.needsUpdate = true;
     if (this.treeUpperCrownMesh.instanceColor) this.treeUpperCrownMesh.instanceColor.needsUpdate = true;
+    if (this.broadleafTrunkMesh.instanceColor) this.broadleafTrunkMesh.instanceColor.needsUpdate = true;
+    if (this.broadleafCrownMesh.instanceColor) this.broadleafCrownMesh.instanceColor.needsUpdate = true;
 
     // 10. Cat's Eyes (道路鋲)
     const catsEyeGeo = new THREE.BoxGeometry(0.18, 0.045, 0.24);
@@ -2141,7 +2345,10 @@ if (uUltraTerrainFx > 0.5) {
     }
   }
 
-  public setJctBranch(milestone: RouteMilestone | null): void {
+  public setJctBranch(
+    milestone: RouteMilestone | null,
+    exitPose?: { x: number; y: number; z: number; fwdX: number; fwdY: number; fwdZ: number },
+  ): void {
     activeJctBranchMilestone = milestone;
     activeJctBranchSeed = milestone
       ? milestone.id === 'ebina-minami-jct'
@@ -2156,11 +2363,45 @@ if (uUltraTerrainFx > 0.5) {
                 ? 3.1
                 : 3.7
       : 0;
-    this.lastBaseSeg = Number.NaN;
-    for (const g of this.gantries) {
-      g.lastBucket = -1;
-      g.lastMilestoneId = '';
+
+    if (milestone) {
+      const pose = exitPose ?? sampleJctOverpassWorld(milestone.sPos, 1.0, 0);
+      const safeFwdZ = Math.min(-0.3, pose.fwdZ);
+      activeJctBranchAnchor = {
+        x: pose.x,
+        y: pose.y,
+        z: pose.z,
+        fwdX: pose.fwdX,
+        fwdY: pose.fwdY,
+        fwdZ: safeFwdZ,
+        s0: -pose.z,
+        dx0: -pose.fwdX / safeFwdZ,
+        dy0: -pose.fwdY / safeFwdZ,
+      };
+      this.gantries.forEach((g, idx) => {
+        g.sPos = activeJctBranchAnchor!.s0 + 320 + idx * EXPRESSWAY.GANTRY_INTERVAL_M;
+        g.lastBucket = -1;
+        g.lastMilestoneId = '';
+      });
+    } else {
+      activeJctBranchAnchor = null;
+      this.gantries.forEach((g, idx) => {
+        g.sPos = 260 + idx * EXPRESSWAY.GANTRY_INTERVAL_M;
+        g.lastBucket = -1;
+        g.lastMilestoneId = '';
+      });
     }
+
+    const jctPool = this.facilityPools.get('jct-overpass');
+    if (jctPool) {
+      for (const grp of jctPool) {
+        if (grp.userData.preBranchExtension) {
+          (grp.userData.preBranchExtension as THREE.Group).visible = !milestone;
+        }
+      }
+    }
+
+    this.lastBaseSeg = Number.NaN;
   }
 
   public update(
@@ -2198,7 +2439,7 @@ if (uUltraTerrainFx > 0.5) {
       const g = this.gantries[i];
       if (g.sPos > playerS - 10) {
         if (activeJctBranchMilestone) {
-          const remainingM = Math.max(0, JCT_BRANCH_LENGTH_M - g.sPos);
+          const remainingM = Math.max(0, getJctBranchEndS() - g.sPos);
           const bucket = Math.max(0, Math.round(remainingM / 50));
           if (g.lastMilestoneId !== activeJctBranchMilestone.id || g.lastBucket !== bucket) {
             g.lastMilestoneId = activeJctBranchMilestone.id;
@@ -2654,6 +2895,7 @@ if (uUltraTerrainFx > 0.5) {
 
     let tunnelPoolIdx = 0;
     let treeIdx = 0;
+    let broadleafIdx = 0;
     let catsIdx = 0;
     let paddleIdx = 0;
     let delIdx = 0;
@@ -2690,20 +2932,41 @@ if (uUltraTerrainFx > 0.5) {
     };
 
     if (activeJctBranchMilestone) {
-      if (JCT_BRANCH_LENGTH_M >= minS - 80 && JCT_BRANCH_LENGTH_M <= maxS + 80) {
+      const branchEndS = getJctBranchEndS();
+      if (branchEndS >= minS - 80 && branchEndS <= maxS + 80) {
         this.jctEndGate.visible = true;
         this.jctEndGate.position.set(
-          roadCenterX(JCT_BRANCH_LENGTH_M),
-          roadElevationY(JCT_BRANCH_LENGTH_M),
-          -JCT_BRANCH_LENGTH_M,
+          roadCenterX(branchEndS),
+          roadElevationY(branchEndS),
+          -branchEndS,
         );
         this.jctEndGate.rotation.set(
-          Math.atan(roadElevationDY(JCT_BRANCH_LENGTH_M)),
-          -Math.atan2(roadCenterDX(JCT_BRANCH_LENGTH_M), 1),
+          Math.atan(roadElevationDY(branchEndS)),
+          -Math.atan2(roadCenterDX(branchEndS), 1),
           0,
         );
       } else {
         this.jctEndGate.visible = false;
+      }
+
+      // Keep the multi-level JCT complex visible seamlessly behind the player as they drive onto the continuing branch!
+      const ms = activeJctBranchMilestone.sPos;
+      if (ms >= minS - 1200 && ms <= maxS + 460) {
+        const pool = this.facilityPools.get('jct-overpass');
+        const facilityGrp = pool && pool.length > 0 ? pool[0] : null;
+        if (facilityGrp) {
+          facilityPoolIdx.set('jct-overpass', 1);
+          facilityGrp.visible = true;
+          facilityGrp.position.set(mainRoadCenterX(ms), mainRoadElevationY(ms), -ms);
+          facilityGrp.rotation.set(
+            Math.atan(mainRoadElevationDY(ms)),
+            -Math.atan2(mainRoadCenterDX(ms), 1),
+            0,
+          );
+          if (facilityGrp.userData.preBranchExtension) {
+            (facilityGrp.userData.preBranchExtension as THREE.Group).visible = false;
+          }
+        }
       }
     } else {
       if (ROUTE_TOTAL_LENGTH_M >= minS - 80 && ROUTE_TOTAL_LENGTH_M <= maxS + 80) {
@@ -2724,7 +2987,7 @@ if (uUltraTerrainFx > 0.5) {
 
       for (const m of SHIN_TOMEI_ROUTE) {
         const ms = m.sPos;
-        if (ms < minS - 460 || ms > maxS + 460) continue;
+        if (ms < minS - 460 || ms > maxS + 980) continue;
 
         const mx = roadCenterX(ms);
         const my = roadElevationY(ms);
@@ -2737,6 +3000,9 @@ if (uUltraTerrainFx > 0.5) {
         if (facilityGrp) {
           facilityPoolIdx.set(m.styleId, usedIdx + 1);
           facilityGrp.visible = true;
+          if (facilityGrp.userData.preBranchExtension) {
+            (facilityGrp.userData.preBranchExtension as THREE.Group).visible = true;
+          }
           if (m.type === 'sa' || m.type === 'pa') {
             const lift = m.type === 'sa' ? 2.2 : 1.2;
             facilityGrp.position.set(mx, my + lift, -ms);
@@ -2760,21 +3026,24 @@ if (uUltraTerrainFx > 0.5) {
     }
 
     const EDGE = EXPRESSWAY.ROAD_LEFT_EDGE; // -8.375
+    const branchS0 = activeJctBranchMilestone && activeJctBranchAnchor ? activeJctBranchAnchor.s0 : -Infinity;
 
     for (let r = 0; r < ROW_COUNT; r++) {
       const segIndex = startSeg + r;
       const s = segIndex * EXPRESSWAY.SEGMENT_LENGTH;
-      const cx = roadCenterX(s);
-      const cy = roadElevationY(s);
-      const z = -s;
+      // When in continuing JCT branch mode, clamp road/guardrail ribbon rows behind s0 so nothing pokes backward into Tier 1 viaduct!
+      const roadS = activeJctBranchMilestone && activeJctBranchAnchor ? Math.max(branchS0, s) : s;
+      const cx = roadCenterX(roadS);
+      const cy = roadElevationY(roadS);
+      const z = -roadS;
 
-      const dx = roadCenterDX(s);
+      const dx = roadCenterDX(roadS);
       const lenXZ = Math.hypot(dx, 1);
       const rightX = 1 / lenXZ;
       const rightZ = dx / lenXZ;
 
-      const vCoord = segIndex * 0.25;
-      const prof = getFacilityProfileAt(s);
+      const vCoord = (roadS / EXPRESSWAY.SEGMENT_LENGTH) * 0.25;
+      const prof = getFacilityProfileAt(roadS);
 
       // Main & Oncoming Carriageways
       const rIdx = r * 2;
@@ -2931,88 +3200,134 @@ if (uUltraTerrainFx > 0.5) {
       grRUv.setXY(rIdx, vCoord, 0);
       grRUv.setXY(rIdx + 1, vCoord, 1);
 
-      // Shizuoka Tea-Field Hillsides & Grounded Outer Mountain Skirts (smooth continuous blends — zero wavy snaps!)
+      // Shizuoka Tea-Field Hillsides & Grounded Outer Mountain Skirts (with sculpted valley basins around every JCT!)
+      const terS = activeJctBranchMilestone && activeJctBranchAnchor ? Math.max(branchS0 - 260, s) : s;
+      const tcx = roadCenterX(terS);
+      const tcy = roadElevationY(terS);
+      const tz = -terS;
+      const tdx = roadCenterDX(terS);
+      const tLenXZ = Math.hypot(tdx, 1);
+      const tRightX = 1 / tLenXZ;
+      const tRightZ = tdx / tLenXZ;
+      const tVCoord = (terS / EXPRESSWAY.SEGMENT_LENGTH) * 0.25;
+      const tProf = getFacilityProfileAt(terS);
+      const tRampY = tProf.hasRamp ? tProf.facilityY : tcy;
+
       const tIdx = r * 5;
       const terLeftEdge =
-        prof.terrainLeftEdgeX !== undefined
-          ? prof.terrainLeftEdgeX
-          : prof.hasRamp
-            ? Math.min(-8.6, prof.outerX - 0.5)
+        tProf.terrainLeftEdgeX !== undefined
+          ? tProf.terrainLeftEdgeX
+          : tProf.hasRamp
+            ? Math.min(-8.6, tProf.outerX - 0.5)
             : -8.6;
       const rampTerrainW = smoothstep(-9.0, -14.0, terLeftEdge);
       const surugaW =
-        prof.milestone?.styleId === 'suruga-sa'
-          ? Math.min(smoothstep(-215, -165, prof.ds), 1 - smoothstep(165, 215, prof.ds))
+        tProf.milestone?.styleId === 'suruga-sa'
+          ? Math.min(smoothstep(-215, -165, tProf.ds), 1 - smoothstep(165, 215, tProf.ds))
           : 0;
-      const viaductWL = smoothstep(0.6, 2.2, cy) * (1 - rampTerrainW);
-      const viaductWR = smoothstep(0.6, 2.2, cy);
+
+      // Sculpt wide flat landscaped interchange valley basin under JCT structures (zero mountain collisions!)
+      let jctLeftBasinW = 0;
+      let jctRightBasinW = 0;
+      if (activeJctBranchMilestone && activeJctBranchAnchor) {
+        const bu = terS - branchS0;
+        jctLeftBasinW = 1 - smoothstep(160, 380, bu);
+        jctRightBasinW = 1 - smoothstep(40, 200, bu);
+      } else {
+        const jctNear = getMilestoneNear(terS, 980, 'jct');
+        if (jctNear) {
+          jctLeftBasinW = Math.min(smoothstep(-340, -200, jctNear.ds), 1 - smoothstep(240, 380, jctNear.ds));
+          const jctPreBranchRightW = Math.min(smoothstep(-220, -100, jctNear.ds), 1 - smoothstep(790, 970, jctNear.ds));
+          jctRightBasinW = Math.max(jctLeftBasinW, jctPreBranchRightW);
+        }
+      }
+
+      const viaductWL = smoothstep(0.6, 2.2, tcy) * (1 - rampTerrainW);
+      const viaductWR = smoothstep(0.6, 2.2, tcy);
 
       const hillL = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(8.5 + 6.5 * Math.sin(s * 0.011), -10, viaductWL),
+        THREE.MathUtils.lerp(8.5 + 6.5 * Math.sin(terS * 0.011), -10, viaductWL),
         1.5,
         rampTerrainW,
       );
-      const hillR = THREE.MathUtils.lerp(8.0 + 5.5 * Math.cos(s * 0.009), -10, viaductWR);
-      const farPeakL = THREE.MathUtils.lerp(20 + 14 * Math.sin(s * 0.0045), -32, surugaW);
-      const farPeakR = 19 + 14 * Math.cos(s * 0.0038);
+      const hillR = THREE.MathUtils.lerp(8.0 + 5.5 * Math.cos(terS * 0.009), -10, viaductWR);
+      const farPeakL = THREE.MathUtils.lerp(20 + 14 * Math.sin(terS * 0.0045), -32, surugaW);
+      const farPeakR = 19 + 14 * Math.cos(terS * 0.0038);
 
-      const terLeftEdgeY = THREE.MathUtils.lerp(rampY - 0.08, cy - 16, viaductWL);
-      const terLeftMid = THREE.MathUtils.lerp(
+      const terLeftEdgeXFinal = terLeftEdge;
+      const terLeftEdgeY = THREE.MathUtils.lerp(tRampY - 0.08, tcy - 16, viaductWL);
+      const terLeftMidBase = THREE.MathUtils.lerp(
         THREE.MathUtils.lerp(-30, Math.min(-42, terLeftEdge - 17.5), rampTerrainW),
         -69.5,
         surugaW,
       );
-      const terLeftMidY = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(cy + hillL * 0.65, rampY - 0.05, rampTerrainW),
-        rampY - 0.18,
+      const terLeftMid = THREE.MathUtils.lerp(terLeftMidBase, Math.min(terLeftMidBase, -42), jctLeftBasinW);
+      const terLeftMidYBase = THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(tcy + hillL * 0.65, tRampY - 0.05, rampTerrainW),
+        tRampY - 0.18,
         surugaW,
       );
-      const terLeftOuterY = THREE.MathUtils.lerp(cy + hillL * 1.15, -32, surugaW);
+      const terLeftMidY = THREE.MathUtils.lerp(terLeftMidYBase, tcy - 5.2, jctLeftBasinW);
+      const terLeftOuterX = THREE.MathUtils.lerp(-94, -135, jctLeftBasinW);
+      const terLeftOuterY = THREE.MathUtils.lerp(THREE.MathUtils.lerp(tcy + hillL * 1.15, -32, surugaW), tcy - 5.5, jctLeftBasinW);
+      const terLeftFarX = THREE.MathUtils.lerp(-215, -250, jctLeftBasinW);
+      const terLeftFarY = THREE.MathUtils.lerp(THREE.MathUtils.lerp(Math.max(-18, tcy + farPeakL), -33, surugaW), tcy - 5.0, jctLeftBasinW);
 
-      terLPos.setXYZ(tIdx, cx + rightX * terLeftEdge, terLeftEdgeY, z + rightZ * terLeftEdge);
-      terLPos.setXYZ(tIdx + 1, cx + rightX * terLeftMid, terLeftMidY, z + rightZ * terLeftMid);
-      terLPos.setXYZ(tIdx + 2, cx + rightX * -94, terLeftOuterY, z + rightZ * -94);
-      terLPos.setXYZ(tIdx + 3, cx + rightX * -215, THREE.MathUtils.lerp(Math.max(-18, cy + farPeakL), -33, surugaW), z + rightZ * -215);
-      terLPos.setXYZ(tIdx + 4, cx + rightX * -450, -32, z + rightZ * -450);
+      terLPos.setXYZ(tIdx, tcx + tRightX * terLeftEdgeXFinal, terLeftEdgeY, tz + tRightZ * terLeftEdgeXFinal);
+      terLPos.setXYZ(tIdx + 1, tcx + tRightX * terLeftMid, terLeftMidY, tz + tRightZ * terLeftMid);
+      terLPos.setXYZ(tIdx + 2, tcx + tRightX * terLeftOuterX, terLeftOuterY, tz + tRightZ * terLeftOuterX);
+      terLPos.setXYZ(tIdx + 3, tcx + tRightX * terLeftFarX, terLeftFarY, tz + tRightZ * terLeftFarX);
+      terLPos.setXYZ(tIdx + 4, tcx + tRightX * -470, -32, tz + tRightZ * -470);
       terLNorm.setXYZ(tIdx, 0, 1, 0);
       terLNorm.setXYZ(tIdx + 1, 0.35, 0.92, 0);
       terLNorm.setXYZ(tIdx + 2, 0.3, 0.95, 0);
       terLNorm.setXYZ(tIdx + 3, 0.2, 0.97, 0);
       terLNorm.setXYZ(tIdx + 4, 0.15, 0.98, 0);
-      terLUv.setXY(tIdx, 0, vCoord * 0.3);
-      terLUv.setXY(tIdx + 1, 0.25, vCoord * 0.3);
-      terLUv.setXY(tIdx + 2, 0.5, vCoord * 0.3);
-      terLUv.setXY(tIdx + 3, 0.75, vCoord * 0.3);
-      terLUv.setXY(tIdx + 4, 1, vCoord * 0.3);
+      terLUv.setXY(tIdx, 0, tVCoord * 0.3);
+      terLUv.setXY(tIdx + 1, 0.25, tVCoord * 0.3);
+      terLUv.setXY(tIdx + 2, 0.5, tVCoord * 0.3);
+      terLUv.setXY(tIdx + 3, 0.75, tVCoord * 0.3);
+      terLUv.setXY(tIdx + 4, 1, tVCoord * 0.3);
 
-      terRPos.setXYZ(tIdx, cx + rightX * 24.3, THREE.MathUtils.lerp(cy - 0.1, cy - 16, viaductWR), z + rightZ * 24.3);
-      terRPos.setXYZ(tIdx + 1, cx + rightX * 45, cy + hillR * 0.6, z + rightZ * 45);
-      terRPos.setXYZ(tIdx + 2, cx + rightX * 96, cy + hillR * 1.1, z + rightZ * 96);
-      terRPos.setXYZ(tIdx + 3, cx + rightX * 220, Math.max(-18, cy + farPeakR), z + rightZ * 220);
-      terRPos.setXYZ(tIdx + 4, cx + rightX * 460, -32, z + rightZ * 460);
+      const terRightEdgeY = THREE.MathUtils.lerp(tcy - 0.1, tcy - 16, viaductWR);
+      const terRightMidX = THREE.MathUtils.lerp(45, 52, jctRightBasinW);
+      const terRightMidY = THREE.MathUtils.lerp(tcy + hillR * 0.6, tcy - 4.6, jctRightBasinW);
+      const terRightOuterX = THREE.MathUtils.lerp(96, 134, jctRightBasinW);
+      const terRightOuterY = THREE.MathUtils.lerp(tcy + hillR * 1.1, tcy - 5.2, jctRightBasinW);
+      const terRightFarX = THREE.MathUtils.lerp(220, 255, jctRightBasinW);
+      const terRightFarY = THREE.MathUtils.lerp(Math.max(-18, tcy + farPeakR), tcy - 4.5, jctRightBasinW);
+
+      terRPos.setXYZ(tIdx, tcx + tRightX * 24.3, terRightEdgeY, tz + tRightZ * 24.3);
+      terRPos.setXYZ(tIdx + 1, tcx + tRightX * terRightMidX, terRightMidY, tz + tRightZ * terRightMidX);
+      terRPos.setXYZ(tIdx + 2, tcx + tRightX * terRightOuterX, terRightOuterY, tz + tRightZ * terRightOuterX);
+      terRPos.setXYZ(tIdx + 3, tcx + tRightX * terRightFarX, terRightFarY, tz + tRightZ * terRightFarX);
+      terRPos.setXYZ(tIdx + 4, tcx + tRightX * 480, -32, tz + tRightZ * 480);
       terRNorm.setXYZ(tIdx, 0, 1, 0);
       terRNorm.setXYZ(tIdx + 1, -0.35, 0.92, 0);
       terRNorm.setXYZ(tIdx + 2, -0.3, 0.95, 0);
       terRNorm.setXYZ(tIdx + 3, -0.2, 0.97, 0);
       terRNorm.setXYZ(tIdx + 4, -0.15, 0.98, 0);
-      terRUv.setXY(tIdx, 0, vCoord * 0.3);
-      terRUv.setXY(tIdx + 1, 0.25, vCoord * 0.3);
-      terRUv.setXY(tIdx + 2, 0.5, vCoord * 0.3);
-      terRUv.setXY(tIdx + 3, 0.75, vCoord * 0.3);
-      terRUv.setXY(tIdx + 4, 1, vCoord * 0.3);
+      terRUv.setXY(tIdx, 0, tVCoord * 0.3);
+      terRUv.setXY(tIdx + 1, 0.25, tVCoord * 0.3);
+      terRUv.setXY(tIdx + 2, 0.5, tVCoord * 0.3);
+      terRUv.setXY(tIdx + 3, 0.75, tVCoord * 0.3);
+      terRUv.setXY(tIdx + 4, 1, tVCoord * 0.3);
 
       // Segment-level props (5m ribbon step -> 10m/20m/40m props aligned via segIndex modulo)
       if (r < TOTAL_SEGMENTS) {
         const midS = s + EXPRESSWAY.SEGMENT_LENGTH * 0.5;
+        const propActive = !activeJctBranchMilestone || midS >= branchS0 + 1.5;
         const midX = roadCenterX(midS);
         const midY = roadElevationY(midS);
         const yaw = -Math.atan2(roadCenterDX(midS), 1);
-        const inTunnel = isTunnelAt(midS);
+        const inTunnel = propActive && isTunnelAt(midS);
         const midProf = getFacilityProfileAt(midS);
         const midInRamp = midProf.hasRamp && midProf.outerX < -9.2;
+        const jctNearProp = !activeJctBranchMilestone ? getMilestoneNear(midS, 420, 'jct') : null;
+        const jctRightTreeBlock = !activeJctBranchMilestone ? getMilestoneNear(midS, 940, 'jct') : null;
 
         // Cat's eyes (every 10m = even segIndex)
-        if (segIndex % 2 === 0) {
+        if (propActive && segIndex % 2 === 0) {
           for (const divX of [-1.875, 1.875]) {
             if (catsIdx < this.catsEyeMesh.count) {
               this._dummy.position.set(cx + rightX * divX, cy + 0.02, z + rightZ * divX);
@@ -3022,10 +3337,19 @@ if (uUltraTerrainFx > 0.5) {
               this.catsEyeMesh.setMatrixAt(catsIdx++, this._dummy.matrix);
             }
           }
+        } else if (!propActive && segIndex % 2 === 0) {
+          for (let k = 0; k < 2; k++) {
+            if (catsIdx < this.catsEyeMesh.count) {
+              this._dummy.position.set(0, -900, 0);
+              this._dummy.scale.set(0.001, 0.001, 0.001);
+              this._dummy.updateMatrix();
+              this.catsEyeMesh.setMatrixAt(catsIdx++, this._dummy.matrix);
+            }
+          }
         }
 
         // Reflective shoulder delineator posts (every 10m, hugs curved ramps & SA terrace on left!)
-        if (segIndex % 2 === 0) {
+        if (propActive && segIndex % 2 === 0) {
           if (!prof.isPlaza && delIdx < this.delineatorMesh.count) {
             const delLeftX = prof.hasRamp ? prof.outerX - 0.18 : -8.5;
             this._dummy.position.set(cx + rightX * delLeftX, rampY, z + rightZ * delLeftX);
@@ -3047,16 +3371,21 @@ if (uUltraTerrainFx > 0.5) {
         for (let p = 0; p < 2; p++) {
           if (paddleIdx < this.glarePaddleMesh.count) {
             const ps = s + p * 2.5;
-            this._dummy.position.set(roadCenterX(ps) + EXPRESSWAY.MEDIAN_X, roadElevationY(ps) + 1.35, -ps);
-            this._dummy.rotation.set(0, -Math.atan2(roadCenterDX(ps), 1), 0);
-            this._dummy.scale.set(1, 1, 1);
+            if (!activeJctBranchMilestone || ps >= branchS0 + 2.0) {
+              this._dummy.position.set(roadCenterX(ps) + EXPRESSWAY.MEDIAN_X, roadElevationY(ps) + 1.35, -ps);
+              this._dummy.rotation.set(0, -Math.atan2(roadCenterDX(ps), 1), 0);
+              this._dummy.scale.set(1, 1, 1);
+            } else {
+              this._dummy.position.set(0, -900, 0);
+              this._dummy.scale.set(0.001, 0.001, 0.001);
+            }
             this._dummy.updateMatrix();
             this.glarePaddleMesh.setMatrixAt(paddleIdx++, this._dummy.matrix);
           }
         }
 
         // 20m-aligned props (Sound Barriers & Tunnel Arches: every 4 * 5m = 20m)
-        if (segIndex % 4 === 0) {
+        if (propActive && segIndex % 4 === 0) {
           const midS20 = s + 10;
           const midX20 = roadCenterX(midS20);
           const midY20 = roadElevationY(midS20);
@@ -3087,7 +3416,7 @@ if (uUltraTerrainFx > 0.5) {
         }
 
         // Viaduct bridge piers (every 40m = 8 * 5m)
-        if (midY > 1.2 && !midInRamp && segIndex % 8 === 0 && pierIdx < this.viaductPierMesh.count) {
+        if (propActive && midY > 1.2 && !midInRamp && segIndex % 8 === 0 && pierIdx < this.viaductPierMesh.count) {
           this._dummy.position.set(midX + 7.85, midY - 0.5, -midS);
           this._dummy.rotation.set(0, yaw, 0);
           this._dummy.scale.set(1, 1, 1);
@@ -3096,7 +3425,7 @@ if (uUltraTerrainFx > 0.5) {
         }
 
         // Emergency Telephones (every 160m = 32 * 5m)
-        if (!inTunnel && !midInRamp && segIndex % 32 === 0 && emergIdx < this.emergencyBoxMesh.count) {
+        if (propActive && !inTunnel && !midInRamp && segIndex % 32 === 0 && emergIdx < this.emergencyBoxMesh.count) {
           this._dummy.position.set(midX - 8.3, midY, -midS);
           this._dummy.rotation.set(0, yaw, 0);
           this._dummy.scale.set(1, 1, 1);
@@ -3104,8 +3433,9 @@ if (uUltraTerrainFx > 0.5) {
           this.emergencyBoxMesh.setMatrixAt(emergIdx++, this._dummy.matrix);
         }
 
-        // Transmission Pylon Towers (every 80m = 16 * 5m)
-        if (!inTunnel && segIndex % 16 === 0 && pylonIdx < this.pylonMesh.count) {
+        // Transmission Pylon Towers (every 80m = 16 * 5m, strictly clear of JCT basins)
+        const branchTreeOrPylonClear = activeJctBranchMilestone ? midS - branchS0 < 300 : false;
+        if (propActive && !inTunnel && !jctNearProp && !branchTreeOrPylonClear && segIndex % 16 === 0 && pylonIdx < this.pylonMesh.count) {
           const side = segIndex % 32 === 0 ? -1 : 1;
           this._dummy.position.set(midX + (side < 0 ? -74 : 84), midY + 9, -midS);
           this._dummy.rotation.set(0, (segIndex * 0.4) % Math.PI, 0);
@@ -3114,38 +3444,65 @@ if (uUltraTerrainFx > 0.5) {
           this.pylonMesh.setMatrixAt(pylonIdx++, this._dummy.matrix);
         }
 
-        // Multi-part Roadside Cedar/Cypress Trees (every 20m = 4 * 5m, kept clear of SA/PA/IC/JCT & tunnels!)
-        if (!inTunnel && viaductWR < 0.5 && segIndex % 4 === 0 && treeIdx + 4 <= this.treeTrunkMesh.count) {
+        // Multi-species Roadside Cedar & Broadleaf Forest (every 20m = 4 * 5m, kept clear of SA/PA/IC/JCT & tunnels!)
+        if (!inTunnel && viaductWR < 0.5 && segIndex % 4 === 0) {
           const hash = Math.abs(Math.sin(segIndex * 12.9898) * 43758.5453);
           const frac1 = hash - Math.floor(hash);
           const frac2 = (hash * 3.7) % 1;
+          const frac3 = (hash * 7.13) % 1;
 
-          if (!midInRamp && !midProf.milestone) {
-            for (let k = 0; k < 2; k++) {
-              const off = -15 - frac1 * 24 - k * 10;
-              const scale = 0.85 + ((frac2 + k * 0.3) % 0.55);
-              this._dummy.position.set(midX + off, midY + 1.4 + k * 2.1, -midS + (k - 0.5) * 8);
-              this._dummy.rotation.set(0, frac1 * Math.PI, 0);
-              this._dummy.scale.set(scale, scale, scale);
+          const skipLeftTrees = midInRamp || Boolean(midProf.milestone) || Boolean(jctNearProp) || branchTreeOrPylonClear;
+          const skipRightTrees =
+            branchTreeOrPylonClear ||
+            Boolean(jctNearProp) ||
+            (jctRightTreeBlock !== null && jctRightTreeBlock.ds > -280 && jctRightTreeBlock.ds < 940);
+
+          if (!skipLeftTrees) {
+            for (let k = 0; k < 3; k++) {
+              const off = -15.5 - frac1 * 18 - k * 11.5;
+              const scale = 0.84 + ((frac2 + k * 0.27) % 0.62);
+              const leanX = (frac3 - 0.5) * 0.06;
+              const leanZ = (frac1 - 0.5) * 0.06;
+              this._dummy.position.set(midX + off, midY + 1.1 + k * 2.2, -midS + (k - 1) * 6.8);
+              this._dummy.rotation.set(leanX, (frac1 + k * 0.67) * Math.PI, leanZ);
+              this._dummy.scale.set(scale * (0.95 + (k % 2) * 0.1), scale, scale * (0.95 + (k % 2) * 0.1));
               this._dummy.updateMatrix();
-              this.treeTrunkMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-              this.treeLowerCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-              this.treeUpperCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-              treeIdx++;
+              if (k === 1 && segIndex % 8 === 0 && broadleafIdx < this.broadleafTrunkMesh.count) {
+                this.broadleafTrunkMesh.setMatrixAt(broadleafIdx, this._dummy.matrix);
+                this.broadleafCrownMesh.setMatrixAt(broadleafIdx, this._dummy.matrix);
+                broadleafIdx++;
+              } else if (treeIdx < this.treeTrunkMesh.count) {
+                this.treeTrunkMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                this.treeLowerCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                this.treeMidCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                this.treeUpperCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                treeIdx++;
+              }
             }
           }
 
-          for (let k = 0; k < 2; k++) {
-            const off = 30 + frac2 * 24 + k * 10;
-            const scale = 0.85 + ((frac1 + k * 0.25) % 0.55);
-            this._dummy.position.set(midX + off, midY + 1.2 + k * 1.9, -midS + (k - 0.5) * 9);
-            this._dummy.rotation.set(0, frac2 * Math.PI, 0);
-            this._dummy.scale.set(scale, scale, scale);
-            this._dummy.updateMatrix();
-            this.treeTrunkMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-            this.treeLowerCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-            this.treeUpperCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-            treeIdx++;
+          if (!skipRightTrees) {
+            for (let k = 0; k < 3; k++) {
+              const off = 30.5 + frac2 * 18 + k * 11.5;
+              const scale = 0.84 + ((frac1 + k * 0.29) % 0.62);
+              const leanX = (frac2 - 0.5) * 0.06;
+              const leanZ = (frac3 - 0.5) * 0.06;
+              this._dummy.position.set(midX + off, midY + 1.0 + k * 2.0, -midS + (k - 1) * 7.2);
+              this._dummy.rotation.set(leanX, (frac2 + k * 0.71) * Math.PI, leanZ);
+              this._dummy.scale.set(scale, scale * (0.96 + (k % 2) * 0.12), scale);
+              this._dummy.updateMatrix();
+              if (k === 0 && segIndex % 8 === 4 && broadleafIdx < this.broadleafTrunkMesh.count) {
+                this.broadleafTrunkMesh.setMatrixAt(broadleafIdx, this._dummy.matrix);
+                this.broadleafCrownMesh.setMatrixAt(broadleafIdx, this._dummy.matrix);
+                broadleafIdx++;
+              } else if (treeIdx < this.treeTrunkMesh.count) {
+                this.treeTrunkMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                this.treeLowerCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                this.treeMidCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                this.treeUpperCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
+                treeIdx++;
+              }
+            }
           }
         }
       }
@@ -3161,18 +3518,12 @@ if (uUltraTerrainFx > 0.5) {
       mesh.instanceMatrix.needsUpdate = true;
     };
 
-    while (treeIdx < this.treeTrunkMesh.count) {
-      this._dummy.position.set(0, -900, 0);
-      this._dummy.scale.set(0.001, 0.001, 0.001);
-      this._dummy.updateMatrix();
-      this.treeTrunkMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-      this.treeLowerCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-      this.treeUpperCrownMesh.setMatrixAt(treeIdx, this._dummy.matrix);
-      treeIdx++;
-    }
-    this.treeTrunkMesh.instanceMatrix.needsUpdate = true;
-    this.treeLowerCrownMesh.instanceMatrix.needsUpdate = true;
-    this.treeUpperCrownMesh.instanceMatrix.needsUpdate = true;
+    hideUnused(this.treeTrunkMesh, treeIdx);
+    hideUnused(this.treeLowerCrownMesh, treeIdx);
+    hideUnused(this.treeMidCrownMesh, treeIdx);
+    hideUnused(this.treeUpperCrownMesh, treeIdx);
+    hideUnused(this.broadleafTrunkMesh, broadleafIdx);
+    hideUnused(this.broadleafCrownMesh, broadleafIdx);
 
     hideUnused(this.delineatorMesh, delIdx);
     hideUnused(this.soundBarrierMesh, sbIdx);
@@ -3241,7 +3592,7 @@ if (uUltraTerrainFx > 0.5) {
     for (let i = 0; i < this.lamps.length; i++) {
       const lampS = (firstLampSeg + i * 8) * EXPRESSWAY.SEGMENT_LENGTH;
       const lamp = this.lamps[i];
-      if (isTunnelAt(lampS)) {
+      if ((activeJctBranchMilestone && lampS < branchS0 + 18) || isTunnelAt(lampS)) {
         lamp.group.visible = false;
       } else {
         lamp.group.visible = true;
@@ -3260,8 +3611,8 @@ if (uUltraTerrainFx > 0.5) {
         if (g.sPos < playerS + 160) g.sPos = playerS + 260;
       }
       let gs = g.sPos;
-      if (isTunnelAt(gs) || getMilestoneNear(gs, 60, 'jct')) {
-        gs += 140;
+      if (isTunnelAt(gs) || getMilestoneNear(gs, 160, 'jct')) {
+        gs += 220;
         g.sPos = gs;
       }
       g.group.position.set(roadCenterX(gs), roadElevationY(gs), -gs);
@@ -3306,5 +3657,13 @@ if (uUltraTerrainFx > 0.5) {
     this.debrisPoints.geometry.dispose();
     this.smokeMat.dispose();
     this.smokePoints.geometry.dispose();
+    this.treeTrunkMesh.geometry.dispose();
+    (this.treeTrunkMesh.material as THREE.Material).dispose();
+    this.treeLowerCrownMesh.geometry.dispose();
+    this.treeMidCrownMesh.geometry.dispose();
+    this.treeUpperCrownMesh.geometry.dispose();
+    (this.treeLowerCrownMesh.material as THREE.Material).dispose();
+    this.broadleafTrunkMesh.geometry.dispose();
+    this.broadleafCrownMesh.geometry.dispose();
   }
 }
