@@ -854,6 +854,9 @@ export class HighwayWorld {
 
   private roadMaterial: THREE.MeshPhysicalMaterial;
   private terrainMaterial: THREE.MeshStandardMaterial;
+  private guardrailMat: THREE.MeshStandardMaterial;
+  private catsEyeMat: THREE.MeshStandardMaterial;
+  private delMat: THREE.MeshStandardMaterial;
 
   // Tunnel arch pool
   private tunnelPool: THREE.Group[] = [];
@@ -913,6 +916,52 @@ export class HighwayWorld {
   private gpuMistPoints: THREE.Points;
   private gpuMistMat: THREE.ShaderMaterial;
   private readonly gpuMistCount = 560;
+
+  // Zero-GC Collision VFX Pools (Sparks, Debris Shards, Impact Smoke & Flash PointLight)
+  private readonly sparkCount = 220;
+  private sparkLines: THREE.LineSegments;
+  private sparkMat: THREE.LineBasicMaterial;
+  private sparkPositions: Float32Array;
+  private sparkColors: Float32Array;
+  private sparkVelX: Float32Array;
+  private sparkVelY: Float32Array;
+  private sparkVelZ: Float32Array;
+  private sparkHeadX: Float32Array;
+  private sparkHeadY: Float32Array;
+  private sparkHeadZ: Float32Array;
+  private sparkLife: Float32Array;
+  private sparkMaxLife: Float32Array;
+  private sparkCursor = 0;
+  private activeSparkCount = 0;
+
+  private readonly debrisCount = 80;
+  private debrisPoints: THREE.Points;
+  private debrisMat: THREE.PointsMaterial;
+  private debrisPositions: Float32Array;
+  private debrisColors: Float32Array;
+  private debrisVelX: Float32Array;
+  private debrisVelY: Float32Array;
+  private debrisVelZ: Float32Array;
+  private debrisLife: Float32Array;
+  private debrisCursor = 0;
+  private activeDebrisCount = 0;
+
+  private readonly smokeCount = 72;
+  private smokePoints: THREE.Points;
+  private smokeMat: THREE.PointsMaterial;
+  private smokePositions: Float32Array;
+  private smokeVelX: Float32Array;
+  private smokeVelY: Float32Array;
+  private smokeVelZ: Float32Array;
+  private smokeLife: Float32Array;
+  private smokeMaxLife: Float32Array;
+  private smokeCursor = 0;
+  private activeSmokeCount = 0;
+
+  private impactLight: THREE.PointLight | null = null;
+  private impactLightEnergy = 0;
+  private particlesEnabled = false;
+  private dynamicLightsEnabled = false;
 
   private readonly roadShaderUniforms = {
     uUltraRoadTime: { value: 0 },
@@ -1010,14 +1059,16 @@ export class HighwayWorld {
 
           float sunAmt = max(dot(dir, sDir), 0.0);
           float horizonVis = smoothstep(-0.04, 0.05, dir.y);
-          // Atmospheric Mie scatter & sun disc
+          // Atmospheric Mie scatter, Rayleigh horizon mist & sun disc
           if (uUltraDetail > 0.5) {
-            float mie = pow(sunAmt, 6.0) * 0.24 + pow(sunAmt, 36.0) * 0.42;
+            float mie = pow(sunAmt, 6.0) * 0.28 + pow(sunAmt, 42.0) * 0.48;
             col += uSunColor * mie * horizonVis * (1.0 - uRainAmount * 0.72);
-            col += uSunColor * smoothstep(0.9985, 0.9997, sunAmt) * 1.45 * smoothstep(-0.02, 0.02, dir.y) * (1.0 - uRainAmount * 0.85);
-            // Warm horizon band near sun azimuth
-            float horizGlow = exp(-abs(dir.y) * 9.0) * (0.25 + 0.75 * pow(sunAmt, 3.0));
-            col += uSunColor * horizGlow * 0.16 * (1.0 - uRainAmount * 0.75);
+            col += uSunColor * smoothstep(0.9985, 0.9997, sunAmt) * 1.55 * smoothstep(-0.02, 0.02, dir.y) * (1.0 - uRainAmount * 0.85);
+            // Warm horizon Rayleigh scattering band + distant atmospheric mist veil
+            float horizGlow = exp(-abs(dir.y) * 8.5) * (0.3 + 0.7 * pow(sunAmt, 2.5));
+            col += uSunColor * horizGlow * 0.2 * (1.0 - uRainAmount * 0.72);
+            float mistBand = exp(-max(dir.y, 0.0) * 14.0) * smoothstep(-0.04, 0.015, dir.y);
+            col = mix(col, uHorizonColor * (1.02 + 0.14 * pow(sunAmt, 2.0)), mistBand * 0.36);
           } else {
             col += uSunColor * pow(sunAmt, 14.0) * 0.28 * horizonVis;
             col += uSunColor * smoothstep(0.9986, 0.9997, sunAmt) * 1.15 * smoothstep(-0.02, 0.02, dir.y);
@@ -1027,15 +1078,18 @@ export class HighwayWorld {
             vec2 cloudUv = dir.xz / (dir.y + 0.14) * 1.18 + vec2(uTime * 0.0085, uTime * 0.0032);
             if (uUltraDetail > 0.5) {
               float baseCloud = fbm4(cloudUv * 1.9);
-              float detailCloud = fbm4(cloudUv * 4.3 + vec2(3.1, 1.7));
-              float density = mix(baseCloud, detailCloud, 0.35) + uRainAmount * 0.18;
-              float cloudMask = smoothstep(0.46 - uRainAmount * 0.1, 0.82, density) * smoothstep(0.02, 0.24, dir.y);
+              float detailCloud = fbm4(cloudUv * 4.6 + vec2(3.1, 1.7));
+              float wispy = fbm4(cloudUv * 7.8 - vec2(uTime * 0.004, 2.4));
+              float density = mix(baseCloud, detailCloud, 0.38) + wispy * 0.08 + uRainAmount * 0.18;
+              float cloudMask = smoothstep(0.45 - uRainAmount * 0.1, 0.82, density) * smoothstep(0.02, 0.24, dir.y);
               // Sunlit silver/golden cloud rim lighting vs deep cloud underside
-              float sunRim = smoothstep(0.42, 0.75, density) * (0.35 + 0.65 * pow(sunAmt, 3.0));
-              vec3 cloudBase = mix(uHorizonColor * 0.72, vec3(0.28, 0.33, 0.4), uRainAmount * 0.7);
-              vec3 cloudLit = mix(vec3(0.96), uSunColor * 1.15, 0.48);
-              vec3 cloudCol = mix(cloudBase, cloudLit, clamp(sunRim * (1.0 - uRainAmount * 0.55) + 0.22, 0.0, 1.0));
-              col = mix(col, cloudCol, cloudMask * clamp(uCloudOpacity + uRainAmount * 0.35, 0.0, 0.85));
+              float sunRim = smoothstep(0.40, 0.76, density) * (0.35 + 0.65 * pow(sunAmt, 2.6));
+              float silverEdge = smoothstep(0.46, 0.58, density) * smoothstep(0.76, 0.54, density) * pow(sunAmt, 4.0);
+              vec3 cloudBase = mix(uHorizonColor * 0.7, vec3(0.26, 0.31, 0.38), uRainAmount * 0.72);
+              vec3 cloudLit = mix(vec3(0.97), uSunColor * 1.2, 0.52);
+              vec3 cloudCol = mix(cloudBase, cloudLit, clamp(sunRim * (1.0 - uRainAmount * 0.55) + 0.24, 0.0, 1.0));
+              cloudCol += uSunColor * silverEdge * 0.35 * (1.0 - uRainAmount * 0.75);
+              col = mix(col, cloudCol, cloudMask * clamp(uCloudOpacity + uRainAmount * 0.35, 0.0, 0.88));
             } else {
               float n = noise(cloudUv * 2.2) * 0.6 + noise(cloudUv * 5.0) * 0.4;
               float cloudMask = smoothstep(0.52, 0.85, n) * smoothstep(0.03, 0.25, dir.y);
@@ -1096,7 +1150,7 @@ export class HighwayWorld {
       clearcoatRoughness: 0.1,
     });
     if (!isSoftwareGl) {
-      this.roadMaterial.customProgramCacheKey = () => 'ultra-road-pbr-v2';
+      this.roadMaterial.customProgramCacheKey = () => 'ultra-road-pbr-v3';
       this.roadMaterial.onBeforeCompile = (shader) => {
         shader.uniforms.uUltraRoadTime = this.roadShaderUniforms.uUltraRoadTime;
         shader.uniforms.uUltraRoadRain = this.roadShaderUniforms.uUltraRoadRain;
@@ -1161,23 +1215,29 @@ float uwFbm(vec2 p) {
 float uwPuddle = 0.0;
 float uwWet = 0.0;
 float uwRut = 0.0;
+float uwSparkle = 0.0;
 if (uUltraRoadFx > 0.5) {
   float uwGrain = uwNoise(vUltraWorldPos.xz * 6.4);
-  diffuseColor.rgb *= mix(0.93, 1.07, uwGrain);
+  diffuseColor.rgb *= mix(0.92, 1.08, uwGrain);
   uwRut = 0.5 + 0.5 * cos(vUltraWorldPos.x * 1.68);
   uwWet = smoothstep(0.04, 0.52, uUltraRoadRain);
   float uwPool = uwFbm(vUltraWorldPos.xz * vec2(0.11, 0.036));
-  uwPuddle = smoothstep(0.44, 0.68, uwPool + uwRut * 0.16) * uwWet;
-  diffuseColor.rgb *= mix(1.0, 0.48, uwPuddle * 0.9);
+  uwPuddle = smoothstep(0.42, 0.67, uwPool + uwRut * 0.16) * uwWet;
+  // Subtle mineral aggregate sparkle on dry tarmac & oil-sheen iridescence inside puddles
+  uwSparkle = smoothstep(0.915, 0.992, uwHash21(floor(vUltraWorldPos.xz * 26.0))) * (1.0 - uwWet);
+  vec3 sheenTint = mix(vec3(0.93, 0.98, 1.04), vec3(1.03, 0.94, 1.05), 0.5 + 0.5 * sin(uwPool * 16.0));
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.45 * sheenTint, uwPuddle * 0.92);
+  diffuseColor.rgb += vec3(0.055, 0.058, 0.064) * uwSparkle;
 }`,
           )
           .replace(
             '#include <roughnessmap_fragment>',
             `#include <roughnessmap_fragment>
 if (uUltraRoadFx > 0.5) {
-  // Dry tire-rut specular sheen + mirror-like rainwater puddles
-  roughnessFactor *= mix(1.0, 0.78, uwRut * (1.0 - uwWet) * 0.72);
-  roughnessFactor = mix(roughnessFactor, 0.04, uwPuddle);
+  // Dry tire-rut specular sheen + mineral glint + mirror-like rainwater puddles
+  roughnessFactor *= mix(1.0, 0.74, uwRut * (1.0 - uwWet) * 0.78);
+  roughnessFactor = mix(roughnessFactor, 0.18, uwSparkle * 0.65);
+  roughnessFactor = mix(roughnessFactor, 0.032, uwPuddle);
 }`,
           )
           .replace(
@@ -1300,25 +1360,25 @@ if (uUltraRoadFx > 0.5 && uwPuddle > 0.05) {
     scene.add(medianMesh);
 
     // 3. Guardrails (Mainline left/right + Island separator guardrail)
-    const guardrailMat = new THREE.MeshStandardMaterial({
+    this.guardrailMat = new THREE.MeshStandardMaterial({
       color: 0xb8c0ca,
-      roughness: 0.42,
-      metalness: 0.72,
-      envMapIntensity: 0.35,
+      roughness: 0.38,
+      metalness: 0.76,
+      envMapIntensity: 0.42,
       side: THREE.DoubleSide,
     });
     this.guardrailLeftGeo = createRibbonGeometry(2);
-    const grLeft = new THREE.Mesh(this.guardrailLeftGeo, guardrailMat);
+    const grLeft = new THREE.Mesh(this.guardrailLeftGeo, this.guardrailMat);
     grLeft.frustumCulled = false;
     scene.add(grLeft);
 
     this.guardrailRightGeo = createRibbonGeometry(2);
-    const grRight = new THREE.Mesh(this.guardrailRightGeo, guardrailMat);
+    const grRight = new THREE.Mesh(this.guardrailRightGeo, this.guardrailMat);
     grRight.frustumCulled = false;
     scene.add(grRight);
 
     this.islandGuardrailGeo = createRibbonGeometry(2);
-    const grIsland = new THREE.Mesh(this.islandGuardrailGeo, guardrailMat);
+    const grIsland = new THREE.Mesh(this.islandGuardrailGeo, this.guardrailMat);
     grIsland.frustumCulled = false;
     scene.add(grIsland);
 
@@ -1590,13 +1650,13 @@ if (uUltraTerrainFx > 0.5) {
 
     // 10. Cat's Eyes (道路鋲)
     const catsEyeGeo = new THREE.BoxGeometry(0.18, 0.045, 0.24);
-    const catsEyeMat = new THREE.MeshStandardMaterial({
+    this.catsEyeMat = new THREE.MeshStandardMaterial({
       color: 0xeab308,
       emissive: 0xca8a04,
       emissiveIntensity: 0.45,
-      roughness: 0.3,
+      roughness: 0.25,
     });
-    this.catsEyeMesh = new THREE.InstancedMesh(catsEyeGeo, catsEyeMat, TOTAL_SEGMENTS * 2);
+    this.catsEyeMesh = new THREE.InstancedMesh(catsEyeGeo, this.catsEyeMat, TOTAL_SEGMENTS * 2);
     this.catsEyeMesh.frustumCulled = false;
     scene.add(this.catsEyeMesh);
 
@@ -1610,13 +1670,13 @@ if (uUltraTerrainFx > 0.5) {
     // 12. Reflective Shoulder Guide Posts (デリネーター)
     const delGeo = new THREE.CylinderGeometry(0.05, 0.05, 1.05, 6);
     delGeo.translate(0, 0.525, 0);
-    const delMat = new THREE.MeshStandardMaterial({
+    this.delMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
       emissive: 0xea580c,
       emissiveIntensity: 0.35,
-      roughness: 0.35,
+      roughness: 0.3,
     });
-    this.delineatorMesh = new THREE.InstancedMesh(delGeo, delMat, TOTAL_SEGMENTS * 2);
+    this.delineatorMesh = new THREE.InstancedMesh(delGeo, this.delMat, TOTAL_SEGMENTS * 2);
     this.delineatorMesh.frustumCulled = false;
     scene.add(this.delineatorMesh);
 
@@ -1901,6 +1961,184 @@ if (uUltraTerrainFx > 0.5) {
     this.gpuMistPoints.frustumCulled = false;
     this.gpuMistPoints.visible = false;
     scene.add(this.gpuMistPoints);
+
+    // 24. Zero-GC Realistic Collision VFX Pools (Sparks, Debris, Smoke & Transient Impact Flash)
+    this.sparkPositions = new Float32Array(this.sparkCount * 6);
+    this.sparkColors = new Float32Array(this.sparkCount * 6);
+    this.sparkVelX = new Float32Array(this.sparkCount);
+    this.sparkVelY = new Float32Array(this.sparkCount);
+    this.sparkVelZ = new Float32Array(this.sparkCount);
+    this.sparkHeadX = new Float32Array(this.sparkCount);
+    this.sparkHeadY = new Float32Array(this.sparkCount);
+    this.sparkHeadZ = new Float32Array(this.sparkCount);
+    this.sparkLife = new Float32Array(this.sparkCount);
+    this.sparkMaxLife = new Float32Array(this.sparkCount);
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(this.sparkPositions, 3));
+    sparkGeo.setAttribute('color', new THREE.BufferAttribute(this.sparkColors, 3));
+    this.sparkMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.sparkLines = new THREE.LineSegments(sparkGeo, this.sparkMat);
+    this.sparkLines.frustumCulled = false;
+    this.sparkLines.visible = false;
+    scene.add(this.sparkLines);
+
+    this.debrisPositions = new Float32Array(this.debrisCount * 3);
+    this.debrisColors = new Float32Array(this.debrisCount * 3);
+    this.debrisVelX = new Float32Array(this.debrisCount);
+    this.debrisVelY = new Float32Array(this.debrisCount);
+    this.debrisVelZ = new Float32Array(this.debrisCount);
+    this.debrisLife = new Float32Array(this.debrisCount);
+    const debrisGeo = new THREE.BufferGeometry();
+    debrisGeo.setAttribute('position', new THREE.BufferAttribute(this.debrisPositions, 3));
+    debrisGeo.setAttribute('color', new THREE.BufferAttribute(this.debrisColors, 3));
+    this.debrisMat = new THREE.PointsMaterial({
+      size: 0.22,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    this.debrisPoints = new THREE.Points(debrisGeo, this.debrisMat);
+    this.debrisPoints.frustumCulled = false;
+    this.debrisPoints.visible = false;
+    scene.add(this.debrisPoints);
+
+    this.smokePositions = new Float32Array(this.smokeCount * 3);
+    this.smokeVelX = new Float32Array(this.smokeCount);
+    this.smokeVelY = new Float32Array(this.smokeCount);
+    this.smokeVelZ = new Float32Array(this.smokeCount);
+    this.smokeLife = new Float32Array(this.smokeCount);
+    this.smokeMaxLife = new Float32Array(this.smokeCount);
+    const smokeGeo = new THREE.BufferGeometry();
+    smokeGeo.setAttribute('position', new THREE.BufferAttribute(this.smokePositions, 3));
+    this.smokeMat = new THREE.PointsMaterial({
+      color: 0xdce4ee,
+      size: 1.05,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this.smokePoints = new THREE.Points(smokeGeo, this.smokeMat);
+    this.smokePoints.frustumCulled = false;
+    this.smokePoints.visible = false;
+    scene.add(this.smokePoints);
+
+    if (!isSoftwareGl) {
+      this.impactLight = new THREE.PointLight(0xff9436, 0, 20, 1.8);
+      scene.add(this.impactLight);
+    }
+  }
+
+  public emitCollisionBurst(
+    x: number,
+    y: number,
+    z: number,
+    normalX: number,
+    normalZ: number,
+    vehicleSpeedMs: number,
+    severity: number,
+    kind: 'vehicle' | 'guardrail' | 'curb',
+    isScraping = false,
+  ): void {
+    if (this.isSoftwareGl) return;
+    const sev = Math.max(0.1, Math.min(1, severity));
+
+    if (this.dynamicLightsEnabled && this.impactLight) {
+      this.impactLight.position.set(x, y + 0.55, z);
+      this.impactLightEnergy = Math.max(
+        this.impactLightEnergy,
+        isScraping ? 12 : 24 + sev * 48,
+      );
+    }
+
+    if (!this.particlesEnabled && isScraping) return;
+
+    const baseFwdVelZ = -vehicleSpeedMs * 0.58;
+    const sparksToEmit =
+      kind === 'curb'
+        ? isScraping
+          ? 2
+          : 8
+        : isScraping
+          ? 6
+          : Math.round(18 + sev * 38);
+
+    for (let i = 0; i < sparksToEmit; i++) {
+      const idx = this.sparkCursor;
+      this.sparkCursor = (this.sparkCursor + 1) % this.sparkCount;
+      this.sparkHeadX[idx] = x + (Math.random() - 0.5) * 0.35;
+      this.sparkHeadY[idx] = y + 0.2 + Math.random() * 0.55;
+      this.sparkHeadZ[idx] = z + (Math.random() - 0.5) * 0.45;
+
+      const spread = isScraping ? 4.5 : 8.5 + sev * 9.0;
+      this.sparkVelX[idx] = normalX * (2.5 + Math.random() * spread) + (Math.random() - 0.5) * spread;
+      this.sparkVelY[idx] = 2.2 + Math.random() * (isScraping ? 4.2 : 6.8 + sev * 5.0);
+      this.sparkVelZ[idx] =
+        baseFwdVelZ * (0.45 + Math.random() * 0.45) +
+        normalZ * (2.0 + Math.random() * 5.0) +
+        (Math.random() - 0.5) * 6.0;
+
+      const maxLife = isScraping ? 0.24 + Math.random() * 0.22 : 0.34 + Math.random() * 0.38;
+      this.sparkLife[idx] = maxLife;
+      this.sparkMaxLife[idx] = maxLife;
+      this.activeSparkCount = this.sparkCount;
+    }
+
+    if (!isScraping && sev > 0.22) {
+      const debrisToEmit = Math.round(6 + sev * 18);
+      for (let i = 0; i < debrisToEmit; i++) {
+        const idx = this.debrisCursor;
+        this.debrisCursor = (this.debrisCursor + 1) % this.debrisCount;
+        this.debrisPositions[idx * 3] = x + (Math.random() - 0.5) * 0.55;
+        this.debrisPositions[idx * 3 + 1] = y + 0.35 + Math.random() * 0.5;
+        this.debrisPositions[idx * 3 + 2] = z + (Math.random() - 0.5) * 0.55;
+
+        const spread = 6.5 + sev * 8.5;
+        this.debrisVelX[idx] = normalX * (2 + Math.random() * 6) + (Math.random() - 0.5) * spread;
+        this.debrisVelY[idx] = 3.5 + Math.random() * (6.5 + sev * 4.5);
+        this.debrisVelZ[idx] = baseFwdVelZ * 0.4 + (Math.random() - 0.5) * 8.0;
+        this.debrisLife[idx] = 0.75 + Math.random() * 0.65;
+
+        // Mix dark carbon/bumper shards, bright aluminum bits, and occasional red/amber lens chips
+        const rType = Math.random();
+        if (kind === 'vehicle' && rType > 0.78) {
+          this.debrisColors[idx * 3] = 1.0;
+          this.debrisColors[idx * 3 + 1] = 0.22;
+          this.debrisColors[idx * 3 + 2] = 0.14;
+        } else if (rType > 0.45) {
+          this.debrisColors[idx * 3] = 0.72;
+          this.debrisColors[idx * 3 + 1] = 0.76;
+          this.debrisColors[idx * 3 + 2] = 0.82;
+        } else {
+          this.debrisColors[idx * 3] = 0.14;
+          this.debrisColors[idx * 3 + 1] = 0.16;
+          this.debrisColors[idx * 3 + 2] = 0.18;
+        }
+        this.activeDebrisCount = this.debrisCount;
+      }
+
+      const smokeToEmit = Math.round(5 + sev * 14);
+      for (let i = 0; i < smokeToEmit; i++) {
+        const idx = this.smokeCursor;
+        this.smokeCursor = (this.smokeCursor + 1) % this.smokeCount;
+        this.smokePositions[idx * 3] = x + (Math.random() - 0.5) * 0.9;
+        this.smokePositions[idx * 3 + 1] = y + 0.35 + Math.random() * 0.55;
+        this.smokePositions[idx * 3 + 2] = z + (Math.random() - 0.5) * 0.9;
+        this.smokeVelX[idx] = normalX * (1 + Math.random() * 2.5) + (Math.random() - 0.5) * 2.4;
+        this.smokeVelY[idx] = 1.2 + Math.random() * 2.2;
+        this.smokeVelZ[idx] = baseFwdVelZ * 0.2 + (Math.random() - 0.5) * 2.5;
+        const maxL = 0.65 + Math.random() * 0.55;
+        this.smokeLife[idx] = maxL;
+        this.smokeMaxLife[idx] = maxL;
+        this.activeSmokeCount = this.smokeCount;
+      }
+    }
   }
 
   public setJctBranch(milestone: RouteMilestone | null): void {
@@ -1993,6 +2231,8 @@ if (uUltraTerrainFx > 0.5) {
     const useRoadPuddles = fx.roadPuddles && !this.isSoftwareGl;
     const useParticles = fx.particlesAndWind && !this.isSoftwareGl;
     const useDynamicLights = fx.headlightSpots && !this.isSoftwareGl;
+    this.particlesEnabled = useParticles;
+    this.dynamicLightsEnabled = useDynamicLights;
 
     // Update sky dome shader uniforms
     const curX = roadCenterX(playerS);
@@ -2023,12 +2263,23 @@ if (uUltraTerrainFx > 0.5) {
       this.roadMaterial.clearcoat = Math.max(0.03, Math.min(0.96, weatherParams.rainAmount * 0.96));
       this.roadMaterial.clearcoatRoughness = THREE.MathUtils.lerp(0.28, 0.07, weatherParams.rainAmount);
       this.roadMaterial.roughness = THREE.MathUtils.lerp(weatherParams.asphaltRoughness, 0.16, weatherParams.rainAmount * 0.68);
-      this.roadMaterial.envMapIntensity = THREE.MathUtils.lerp(weatherParams.asphaltEnvIntensity, 1.28, weatherParams.rainAmount);
+      this.roadMaterial.envMapIntensity = THREE.MathUtils.lerp(weatherParams.asphaltEnvIntensity, 1.32, weatherParams.rainAmount);
+      this.guardrailMat.envMapIntensity = 0.65 + weatherParams.rainAmount * 0.48;
     } else {
       this.roadMaterial.clearcoat = this.isSoftwareGl ? 0 : 0.02;
       this.roadMaterial.roughness = weatherParams.asphaltRoughness;
       this.roadMaterial.envMapIntensity = weatherParams.asphaltEnvIntensity;
+      this.guardrailMat.envMapIntensity = 0.35;
     }
+
+    // Dynamic nighttime / rain / tunnel brilliance for Cat's Eyes & roadside Delineators
+    const reflectorGlow = Math.max(
+      weatherParams.lampIntensity,
+      weatherParams.tunnelBlend,
+      weatherParams.rainAmount * 0.65,
+    );
+    this.catsEyeMat.emissiveIntensity = 0.45 + reflectorGlow * (fx.bloom ? 1.95 : 0.95);
+    this.delMat.emissiveIntensity = 0.35 + reflectorGlow * (fx.bloom ? 1.55 : 0.8);
 
     for (const lamp of this.lamps) {
       lamp.bulbMat.emissiveIntensity = weatherParams.lampIntensity * (fx.bloom ? 4.2 : 3.0);
@@ -2196,6 +2447,151 @@ if (uUltraTerrainFx > 0.5) {
       this.gpuMistMat.uniforms.uMistColor.value.copy(weatherParams.skyHorizon).lerp(new THREE.Color(0xeef6ff), 0.55);
     } else {
       this.gpuMistPoints.visible = false;
+    }
+
+    // Collision Sparks, Debris Shards, Impact Smoke & Transient Impact Flash Stepping (Zero-GC)
+    if (this.impactLight) {
+      if (this.impactLightEnergy > 0.05 && dt > 0) {
+        this.impactLightEnergy = Math.max(0, this.impactLightEnergy - dt * 155);
+      }
+      this.impactLight.intensity = useDynamicLights ? this.impactLightEnergy : 0;
+    }
+
+    if (this.activeSparkCount > 0 && dt > 0) {
+      let aliveSparks = 0;
+      const sPosAttr = this.sparkLines.geometry.attributes.position as THREE.BufferAttribute;
+      const sColAttr = this.sparkLines.geometry.attributes.color as THREE.BufferAttribute;
+      const tailLag = 0.028;
+
+      for (let i = 0; i < this.sparkCount; i++) {
+        const life = this.sparkLife[i];
+        if (life <= 0) {
+          const base = i * 6;
+          this.sparkPositions[base] = 0;
+          this.sparkPositions[base + 1] = -500;
+          this.sparkPositions[base + 2] = 0;
+          this.sparkPositions[base + 3] = 0;
+          this.sparkPositions[base + 4] = -500;
+          this.sparkPositions[base + 5] = 0;
+          continue;
+        }
+        const nextLife = life - dt;
+        this.sparkLife[i] = nextLife;
+        if (nextLife <= 0) continue;
+        aliveSparks++;
+
+        this.sparkVelY[i] -= 19.5 * dt;
+        this.sparkVelX[i] *= 1 - 1.2 * dt;
+        this.sparkVelZ[i] *= 1 - 0.85 * dt;
+
+        this.sparkHeadX[i] += this.sparkVelX[i] * dt;
+        this.sparkHeadY[i] += this.sparkVelY[i] * dt;
+        this.sparkHeadZ[i] += this.sparkVelZ[i] * dt;
+
+        const floorY = roadElevationY(-this.sparkHeadZ[i]) + 0.04;
+        if (this.sparkHeadY[i] < floorY && this.sparkVelY[i] < 0) {
+          this.sparkHeadY[i] = floorY;
+          this.sparkVelY[i] = -this.sparkVelY[i] * 0.42;
+          this.sparkVelX[i] *= 0.82;
+          this.sparkVelZ[i] *= 0.85;
+        }
+
+        const norm = nextLife / Math.max(0.01, this.sparkMaxLife[i]);
+        const hx = this.sparkHeadX[i];
+        const hy = this.sparkHeadY[i];
+        const hz = this.sparkHeadZ[i];
+        const base = i * 6;
+        this.sparkPositions[base] = hx;
+        this.sparkPositions[base + 1] = hy;
+        this.sparkPositions[base + 2] = hz;
+        this.sparkPositions[base + 3] = hx - this.sparkVelX[i] * tailLag;
+        this.sparkPositions[base + 4] = hy - this.sparkVelY[i] * tailLag;
+        this.sparkPositions[base + 5] = hz - this.sparkVelZ[i] * tailLag;
+
+        const bright = Math.min(1, norm * 1.4);
+        this.sparkColors[base] = 1.0 * bright;
+        this.sparkColors[base + 1] = 0.88 * bright;
+        this.sparkColors[base + 2] = 0.55 * bright;
+        this.sparkColors[base + 3] = 1.0 * norm;
+        this.sparkColors[base + 4] = 0.36 * norm;
+        this.sparkColors[base + 5] = 0.04 * norm;
+      }
+
+      if (aliveSparks === 0) {
+        this.activeSparkCount = 0;
+        this.sparkLines.visible = false;
+      } else {
+        this.sparkLines.visible = true;
+        sPosAttr.needsUpdate = true;
+        sColAttr.needsUpdate = true;
+      }
+    }
+
+    if (this.activeDebrisCount > 0 && dt > 0) {
+      let aliveDebris = 0;
+      const dPosAttr = this.debrisPoints.geometry.attributes.position as THREE.BufferAttribute;
+      const dColAttr = this.debrisPoints.geometry.attributes.color as THREE.BufferAttribute;
+      for (let i = 0; i < this.debrisCount; i++) {
+        if (this.debrisLife[i] <= 0) {
+          this.debrisPositions[i * 3 + 1] = -500;
+          continue;
+        }
+        this.debrisLife[i] -= dt;
+        if (this.debrisLife[i] <= 0) {
+          this.debrisPositions[i * 3 + 1] = -500;
+          continue;
+        }
+        aliveDebris++;
+        this.debrisVelY[i] -= 18.0 * dt;
+        this.debrisPositions[i * 3] += this.debrisVelX[i] * dt;
+        this.debrisPositions[i * 3 + 1] += this.debrisVelY[i] * dt;
+        this.debrisPositions[i * 3 + 2] += this.debrisVelZ[i] * dt;
+
+        const floorY = roadElevationY(-this.debrisPositions[i * 3 + 2]) + 0.05;
+        if (this.debrisPositions[i * 3 + 1] < floorY && this.debrisVelY[i] < 0) {
+          this.debrisPositions[i * 3 + 1] = floorY;
+          this.debrisVelY[i] = -this.debrisVelY[i] * 0.36;
+          this.debrisVelX[i] *= 0.72;
+          this.debrisVelZ[i] *= 0.75;
+        }
+      }
+      if (aliveDebris === 0) {
+        this.activeDebrisCount = 0;
+        this.debrisPoints.visible = false;
+      } else {
+        this.debrisPoints.visible = true;
+        dPosAttr.needsUpdate = true;
+        dColAttr.needsUpdate = true;
+      }
+    }
+
+    if (this.activeSmokeCount > 0 && dt > 0) {
+      let aliveSmoke = 0;
+      const mPosAttr = this.smokePoints.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < this.smokeCount; i++) {
+        if (this.smokeLife[i] <= 0) {
+          this.smokePositions[i * 3 + 1] = -500;
+          continue;
+        }
+        this.smokeLife[i] -= dt;
+        if (this.smokeLife[i] <= 0) {
+          this.smokePositions[i * 3 + 1] = -500;
+          continue;
+        }
+        aliveSmoke++;
+        this.smokeVelX[i] *= 1 - 1.6 * dt;
+        this.smokeVelZ[i] *= 1 - 1.6 * dt;
+        this.smokePositions[i * 3] += this.smokeVelX[i] * dt;
+        this.smokePositions[i * 3 + 1] += this.smokeVelY[i] * dt;
+        this.smokePositions[i * 3 + 2] += this.smokeVelZ[i] * dt;
+      }
+      if (aliveSmoke === 0) {
+        this.activeSmokeCount = 0;
+        this.smokePoints.visible = false;
+      } else {
+        this.smokePoints.visible = true;
+        mPosAttr.needsUpdate = true;
+      }
     }
   }
 
@@ -2904,5 +3300,11 @@ if (uUltraTerrainFx > 0.5) {
     this.windLines.geometry.dispose();
     this.gpuMistMat.dispose();
     this.gpuMistPoints.geometry.dispose();
+    this.sparkMat.dispose();
+    this.sparkLines.geometry.dispose();
+    this.debrisMat.dispose();
+    this.debrisPoints.geometry.dispose();
+    this.smokeMat.dispose();
+    this.smokePoints.geometry.dispose();
   }
 }

@@ -86,7 +86,22 @@ interface TrafficVehicle {
   nearMissAwarded: boolean;
   patrolWarned: boolean;
   active: boolean;
+  crashTimer: number;
+  crashYaw: number;
+  crashYawVel: number;
+  crashRoll: number;
+  crashRollVel: number;
+  crashLatVel: number;
+  hazardTimer: number;
 }
+
+const TRAFFIC_MASS_KG: Record<TrafficArchetype, number> = {
+  [TrafficArchetype.KeiWagon]: 960,
+  [TrafficArchetype.Sedan]: 1480,
+  [TrafficArchetype.SportsCoupe]: 1410,
+  [TrafficArchetype.BoxTruck]: 13500,
+  [TrafficArchetype.PatrolCar]: 1620,
+};
 
 const AUTO_WEATHER_SEQUENCE: ActiveWeather[] = [
   ActiveWeather.Clear,
@@ -270,6 +285,7 @@ const UltraCinematicPostShader = {
     uRainAmount: { value: 0.0 },
     uTunnelBlend: { value: 0.0 },
     uAspect: { value: 1.777 },
+    uImpactShock: { value: 0.0 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -294,6 +310,7 @@ const UltraCinematicPostShader = {
     uniform float uRainAmount;
     uniform float uTunnelBlend;
     uniform float uAspect;
+    uniform float uImpactShock;
     varying vec2 vUv;
 
     float postHash(vec2 p) {
@@ -431,15 +448,28 @@ const UltraCinematicPostShader = {
           col += vec3(0.85, 0.92, 1.0) * dropGlint * 0.42;
         }
 
-        // 4. Crisp cinematic micro-contrast & vibrance polish
+        // 4. Subtle warm optical film halation on extreme HDR peaks & micro-contrast polish
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float halation = smoothstep(1.12, 1.75, luma);
+        col += vec3(0.14, 0.045, 0.015) * halation * 0.45;
         vec3 satCol = mix(vec3(luma), col, 1.09);
         col = mix(col, satCol, 0.88);
       }
 
+      // Collision kinetic shockwave chromatic dispersion & peripheral jolt flash
+      if (uImpactShock > 0.004) {
+        float shockCa = uImpactShock * (0.0045 + dist * 0.016);
+        float sr = texture2D(tDiffuse, clamp(sampleBaseUv + dir * shockCa, 0.001, 0.999)).r;
+        float sb = texture2D(tDiffuse, clamp(sampleBaseUv - dir * shockCa, 0.001, 0.999)).b;
+        col.r = mix(col.r, sr, min(0.92, uImpactShock * 0.95));
+        col.b = mix(col.b, sb, min(0.92, uImpactShock * 0.95));
+        float edgePulse = smoothstep(0.28, 0.92, dist) * uImpactShock;
+        col += vec3(0.28, 0.09, 0.03) * edgePulse * 0.55;
+      }
+
       // Subtle cinematic vignette (slightly stronger at extreme 300km/h speed)
       float vig = smoothstep(0.96, 0.36, dist);
-      col *= mix(1.0, 0.84 - uSpeedNorm * 0.1, 1.0 - vig);
+      col *= mix(1.0, 0.84 - uSpeedNorm * 0.1 - uImpactShock * 0.14, 1.0 - vig);
 
       gl_FragColor = vec4(col, 1.0);
     }
@@ -567,6 +597,17 @@ export class HighwayEngine {
   private score = 0;
   private hit300Triggered = false;
   private cameraShake = 0;
+  private impactPitchVel = 0;
+  private impactRollVel = 0;
+  private impactYawKick = 0;
+  private impactGripPenalty = 0;
+  private impactShock = 0;
+  private camImpactZ = 0;
+  private camImpactRoll = 0;
+  private hitStopTimer = 0;
+  private scrapeAmount = 0;
+  private scrapeSparkTimer = 0;
+  private crashBannerCooldown = 0;
   private lastAnnouncedMilestoneId = '';
   private lastZoneAnnounced: 'none' | 'kanagawa-unopened' | 'gotenba-120' | 'aichi-100' = 'none';
   private saRestAwardedId = '';
@@ -858,6 +899,13 @@ export class HighwayEngine {
         nearMissAwarded: false,
         patrolWarned: false,
         active: false,
+        crashTimer: 0,
+        crashYaw: 0,
+        crashYawVel: 0,
+        crashRoll: 0,
+        crashRollVel: 0,
+        crashLatVel: 0,
+        hazardTimer: 0,
       });
     }
 
@@ -892,6 +940,13 @@ export class HighwayEngine {
         nearMissAwarded: false,
         patrolWarned: false,
         active: false,
+        crashTimer: 0,
+        crashYaw: 0,
+        crashYawVel: 0,
+        crashRoll: 0,
+        crashRollVel: 0,
+        crashLatVel: 0,
+        hazardTimer: 0,
       });
     }
   }
@@ -932,6 +987,13 @@ export class HighwayEngine {
         v.laneChangeLatVel = 0;
         v.nearMissAwarded = false;
         v.patrolWarned = false;
+        v.crashTimer = 0;
+        v.crashYaw = 0;
+        v.crashYawVel = 0;
+        v.crashRoll = 0;
+        v.crashRollVel = 0;
+        v.crashLatVel = 0;
+        v.hazardTimer = 0;
         v.rig.root.visible = true;
       } else {
         v.active = false;
@@ -1180,6 +1242,18 @@ export class HighwayEngine {
     this.nearMissStreak = 0;
     this.score = 0;
     this.hit300Triggered = false;
+    this.cameraShake = 0;
+    this.impactPitchVel = 0;
+    this.impactRollVel = 0;
+    this.impactYawKick = 0;
+    this.impactGripPenalty = 0;
+    this.impactShock = 0;
+    this.camImpactZ = 0;
+    this.camImpactRoll = 0;
+    this.hitStopTimer = 0;
+    this.scrapeAmount = 0;
+    this.scrapeSparkTimer = 0;
+    this.crashBannerCooldown = 0;
     this.lastAnnouncedMilestoneId = '';
     this.lastZoneAnnounced = 'none';
     this.saRestAwardedId = '';
@@ -1204,6 +1278,15 @@ export class HighwayEngine {
     this.playerLatVel = 0;
     this.playerRelYaw = 0;
     this.shiftCutTimer = 0;
+    this.impactPitchVel = 0;
+    this.impactRollVel = 0;
+    this.impactYawKick = 0;
+    this.impactGripPenalty = 0;
+    this.impactShock = 0;
+    this.camImpactZ = 0;
+    this.camImpactRoll = 0;
+    this.hitStopTimer = 0;
+    this.scrapeAmount = 0;
     this.inFreePlaza = false;
     this.plazaHeading = 0;
     this.playerSpeedMs = Math.max(25, Math.min(this.playerSpeedMs, 140 / 3.6));
@@ -1229,6 +1312,15 @@ export class HighwayEngine {
     this.playerLatVel = 0;
     this.playerRelYaw = 0;
     this.shiftCutTimer = 0;
+    this.impactPitchVel = 0;
+    this.impactRollVel = 0;
+    this.impactYawKick = 0;
+    this.impactGripPenalty = 0;
+    this.impactShock = 0;
+    this.camImpactZ = 0;
+    this.camImpactRoll = 0;
+    this.hitStopTimer = 0;
+    this.scrapeAmount = 0;
     this.inFreePlaza = false;
     this.plazaHeading = 0;
     this.playerSpeedMs = 120 / 3.6;
@@ -1337,17 +1429,29 @@ export class HighwayEngine {
     let worldSpeedMs = this.playerSpeedMs;
 
     if (this.running) {
+      if (this.impactShock > 0) this.impactShock = Math.max(0, this.impactShock - frameDt * 3.1);
+      if (this.impactGripPenalty > 0) this.impactGripPenalty = Math.max(0, this.impactGripPenalty - frameDt * 1.15);
+      if (this.crashBannerCooldown > 0) this.crashBannerCooldown = Math.max(0, this.crashBannerCooldown - frameDt);
+      if (this.scrapeSparkTimer > 0) this.scrapeSparkTimer = Math.max(0, this.scrapeSparkTimer - frameDt);
+      this.camImpactZ = THREE.MathUtils.damp(this.camImpactZ, 0, 12, frameDt);
+      this.camImpactRoll = THREE.MathUtils.damp(this.camImpactRoll, 0, 11, frameDt);
+
       this.stepWeather(frameDt, true, this.playerS);
-      const subSteps = Math.min(7, Math.max(1, Math.ceil(frameDt / 0.025)));
-      const subDt = frameDt / subSteps;
-      let physInfo = { slipstream: false, tireSlip: 0, absActive: false };
-      for (let step = 0; step < subSteps; step++) {
-        if (!this.running) break;
-        physInfo = this.stepPlayerPhysics(subDt);
-        this.stepTraffic(subDt, this.playerS, true);
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer = Math.max(0, this.hitStopTimer - frameDt);
+      } else {
+        this.scrapeAmount = 0;
+        const subSteps = Math.min(7, Math.max(1, Math.ceil(frameDt / 0.025)));
+        const subDt = frameDt / subSteps;
+        let physInfo = { slipstream: false, tireSlip: 0, absActive: false };
+        for (let step = 0; step < subSteps; step++) {
+          if (!this.running) break;
+          physInfo = this.stepPlayerPhysics(subDt);
+          this.stepTraffic(subDt, this.playerS, true);
+        }
+        this.emitTelemetry(frameDt, physInfo);
       }
       this.updateCamera(frameDt);
-      this.emitTelemetry(frameDt, physInfo);
       worldCenterS = this.jctState?.phase === 'viaduct' ? this.jctState.worldS : this.playerS;
       worldSpeedMs = this.playerSpeedMs;
     } else if (this.attractMode) {
@@ -1473,6 +1577,7 @@ export class HighwayEngine {
         this.speedFxPass.uniforms.uRainAmount.value = this.curRainAmount;
         this.speedFxPass.uniforms.uTunnelBlend.value = this.curTunnelBlend;
         this.speedFxPass.uniforms.uAspect.value = this.camera.aspect || 16 / 9;
+        this.speedFxPass.uniforms.uImpactShock.value = this.impactShock;
 
         if (fx.godRays) {
           // Project 3D sun position into screen UV space for GPU Screen-Space Volumetric Sun Shafts
@@ -1935,7 +2040,8 @@ export class HighwayEngine {
       : Math.sign(this.playerSteer) * Math.pow(steerAbs, 1.25);
 
     const steerRollAuthority = THREE.MathUtils.clamp(absSpeedMs / 8.5, 0, 1);
-    const combinedGrip = isBike ? 1.0 : Math.sqrt(Math.max(0.28, 1 - 0.52 * brake * brake));
+    const gripAfterCrash = 1 - this.impactGripPenalty * 0.48;
+    const combinedGrip = (isBike ? 1.0 : Math.sqrt(Math.max(0.28, 1 - 0.52 * brake * brake))) * gripAfterCrash;
 
     // Check SA/PA Plaza Free-Roam entry
     if (!this.jctState && !this.inFreePlaza) {
@@ -1961,7 +2067,7 @@ export class HighwayEngine {
             ? 20
             : 18
           : isBike
-            ? (Math.abs(desiredLatVel) < 0.2 ? 11.5 : 7.5) * roadFriction
+            ? (Math.abs(desiredLatVel) < 0.2 ? 11.5 : 7.5) * roadFriction * gripAfterCrash
             : 4.6 * roadFriction * combinedGrip;
       this.playerLatVel = THREE.MathUtils.damp(this.playerLatVel, desiredLatVel, latGripLambda, dt);
       if (absSpeedMs < 0.08 && Math.abs(this.playerLatVel) < 0.05) this.playerLatVel = 0;
@@ -1973,20 +2079,10 @@ export class HighwayEngine {
       const viaductHalfBound = 3.6 - spec.HALF_WIDTH_M;
       if (this.jctState.lateralOffset < -viaductHalfBound) {
         this.jctState.lateralOffset = -viaductHalfBound;
-        if (this.playerLatVel < -1.5) {
-          this.audio.playImpact(0.35);
-          this.cameraShake = 0.25;
-        }
-        this.playerLatVel = Math.max(0, -this.playerLatVel * 0.35);
-        this.playerSpeedMs *= 0.985;
+        this.handleBarrierCollision(-1, dt, false);
       } else if (this.jctState.lateralOffset > viaductHalfBound) {
         this.jctState.lateralOffset = viaductHalfBound;
-        if (this.playerLatVel > 1.5) {
-          this.audio.playImpact(0.35);
-          this.cameraShake = 0.25;
-        }
-        this.playerLatVel = Math.min(0, -this.playerLatVel * 0.35);
-        this.playerSpeedMs *= 0.985;
+        this.handleBarrierCollision(1, dt, false);
       }
 
       if (this.jctState.t < 0) {
@@ -2035,25 +2131,30 @@ export class HighwayEngine {
 
         if (this.playerLaneOffset < leftCurb) {
           this.playerLaneOffset = leftCurb;
-          if (absSpeedMs > 2.5) {
-            this.audio.playImpact(0.25);
-            this.cameraShake = 0.16;
-            this.playerSpeedMs *= 0.72;
+          if (absSpeedMs > 2.0) {
+            const sev = Math.min(0.65, absSpeedMs / 18);
+            this.audio.playImpact(sev, 'curb');
+            this.cameraShake = Math.max(this.cameraShake, 0.14 + sev * 0.25);
+            this.impactRollVel += 1.1;
+            this.playerSpeedMs *= 0.7;
           }
         } else if (this.playerLaneOffset > rightCurb) {
           this.playerLaneOffset = rightCurb;
-          if (absSpeedMs > 2.5) {
-            this.audio.playImpact(0.25);
-            this.cameraShake = 0.16;
-            this.playerSpeedMs *= 0.72;
+          if (absSpeedMs > 2.0) {
+            const sev = Math.min(0.65, absSpeedMs / 18);
+            this.audio.playImpact(sev, 'curb');
+            this.cameraShake = Math.max(this.cameraShake, 0.14 + sev * 0.25);
+            this.impactRollVel -= 1.1;
+            this.playerSpeedMs *= 0.7;
           }
         }
 
         const entryMinS = this.playerS - prof.ds - (isSa ? 78 : 58);
         if (prof.ds < -(isSa ? 78 : 58) && dS < 0) {
           this.playerS = entryMinS;
-          if (absSpeedMs > 2.5) {
-            this.audio.playImpact(0.22);
+          if (absSpeedMs > 2.0) {
+            this.audio.playImpact(0.25, 'curb');
+            this.impactPitchVel -= 1.2;
             this.playerSpeedMs *= 0.6;
           }
         } else if (prof.ds > (isSa ? 76 : 56) && dS > 0) {
@@ -2110,20 +2211,10 @@ export class HighwayEngine {
 
         if (this.playerLaneOffset < leftBound) {
           this.playerLaneOffset = leftBound;
-          if (this.playerLatVel < -1.5) {
-            this.audio.playImpact(0.35);
-            this.cameraShake = 0.25;
-          }
-          this.playerLatVel = Math.max(0, -this.playerLatVel * 0.35);
-          this.playerSpeedMs *= 0.985;
+          this.handleBarrierCollision(-1, dt, false);
         } else if (this.playerLaneOffset > rightBound) {
           this.playerLaneOffset = rightBound;
-          if (this.playerLatVel > 1.5) {
-            this.audio.playImpact(0.35);
-            this.cameraShake = 0.25;
-          }
-          this.playerLatVel = Math.min(0, -this.playerLatVel * 0.35);
-          this.playerSpeedMs *= 0.985;
+          this.handleBarrierCollision(1, dt, false);
         }
 
         if (
@@ -2285,20 +2376,10 @@ export class HighwayEngine {
 
         if (this.playerLaneOffset < leftBound) {
           this.playerLaneOffset = leftBound;
-          if (this.playerLatVel < -1.5) {
-            this.audio.playImpact(0.35);
-            this.cameraShake = 0.25;
-          }
-          this.playerLatVel = Math.max(0, -this.playerLatVel * 0.35);
-          this.playerSpeedMs *= 0.985;
+          this.handleBarrierCollision(-1, dt, false);
         } else if (this.playerLaneOffset > rightBound) {
           this.playerLaneOffset = rightBound;
-          if (this.playerLatVel > 1.5) {
-            this.audio.playImpact(0.35);
-            this.cameraShake = 0.25;
-          }
-          this.playerLatVel = Math.min(0, -this.playerLatVel * 0.35);
-          this.playerSpeedMs *= 0.985;
+          this.handleBarrierCollision(1, dt, false);
         }
 
         if (this.playerS >= ROUTE_TOTAL_LENGTH_M && Math.abs(this.playerS - this.icClearTriggeredForS) > 300) {
@@ -2324,26 +2405,34 @@ export class HighwayEngine {
       }
     }
 
+    this.impactPitchVel = THREE.MathUtils.damp(this.impactPitchVel, 0, 7.5, dt);
+    this.impactRollVel = THREE.MathUtils.damp(this.impactRollVel, 0, 7.0, dt);
+    this.impactYawKick = THREE.MathUtils.damp(this.impactYawKick, 0, 8.5, dt);
+
     if (this.inFreePlaza) {
       this.playerRelYaw = this.plazaHeading;
     } else {
       const yawReverseSign = this.playerSpeedMs >= -0.05 ? 1 : -1;
-      const targetRelYaw = isBike
-        ? -this.playerLatVel * 0.018 * yawReverseSign
-        : Math.atan2(-this.playerLatVel, Math.max(8.5, absSpeedMs)) * 0.88 * yawReverseSign;
+      const targetRelYaw =
+        (isBike
+          ? -this.playerLatVel * 0.018 * yawReverseSign
+          : Math.atan2(-this.playerLatVel, Math.max(8.5, absSpeedMs)) * 0.88 * yawReverseSign) +
+        this.impactYawKick;
       this.playerRelYaw = THREE.MathUtils.damp(this.playerRelYaw, targetRelYaw, 10, dt);
     }
 
-    const targetPitch = (accelLong / 9.81) * (isBike ? 0.036 : 0.022);
-    const targetRoll = isBike
-      ? -(this.inFreePlaza
-          ? THREE.MathUtils.clamp(shapedSteer * (this.playerSpeedMs / 6), -1, 1)
-          : THREE.MathUtils.clamp(
-              shapedSteer * steerRollAuthority * 0.68 + (this.playerLatVel / 7.2) * 0.32,
-              -1,
-              1,
-            )) * spec.MAX_ROLL_RAD
-      : (this.playerLatVel / 6.5) * spec.MAX_ROLL_RAD;
+    const targetPitch = (accelLong / 9.81) * (isBike ? 0.036 : 0.022) + this.impactPitchVel * 0.024;
+    const targetRoll =
+      (isBike
+        ? -(this.inFreePlaza
+            ? THREE.MathUtils.clamp(shapedSteer * (this.playerSpeedMs / 6), -1, 1)
+            : THREE.MathUtils.clamp(
+                shapedSteer * steerRollAuthority * 0.68 + (this.playerLatVel / 7.2) * 0.32,
+                -1,
+                1,
+              )) * spec.MAX_ROLL_RAD
+        : (this.playerLatVel / 6.5) * spec.MAX_ROLL_RAD) +
+      this.impactRollVel * (isBike ? 0.055 : 0.032);
     this.playerPitch = THREE.MathUtils.damp(this.playerPitch, targetPitch, 9, dt);
     this.playerRoll = THREE.MathUtils.damp(this.playerRoll, targetRoll, isBike ? 7.5 : 9, dt);
 
@@ -2396,7 +2485,7 @@ export class HighwayEngine {
     const latSlip = this.inFreePlaza
       ? 0
       : Math.max(0, (Math.abs(this.playerLatVel) - 4.8 * roadFriction) / 5);
-    const tireSlip = Math.min(1, latSlip + (absActive ? 0.55 : 0));
+    const tireSlip = Math.min(1, latSlip + (absActive ? 0.55 : 0) + this.impactGripPenalty * 0.45);
 
     this.audio.update({
       active: true,
@@ -2408,10 +2497,88 @@ export class HighwayEngine {
       isReversing: this.isReversing,
       rainAmount: this.curRainAmount,
       tireSlip,
+      scrapeAmount: this.scrapeAmount,
       inTunnel,
     });
 
     return { slipstream, tireSlip, absActive };
+  }
+
+  private handleBarrierCollision(side: -1 | 1, dt: number, isCurb: boolean): void {
+    const spec = VEHICLE_SPECS[this.vehicleType];
+    const intoWallVel = side < 0 ? Math.max(0, -this.playerLatVel) : Math.max(0, this.playerLatVel);
+    const absSpeedMs = Math.abs(this.playerSpeedMs);
+    const pressingIntoWall =
+      (side < 0 && (this.input.left || this.playerLatVel < -0.15)) ||
+      (side > 0 && (this.input.right || this.playerLatVel > 0.15));
+
+    let contactX = 0;
+    let contactY = 0;
+    let contactZ = 0;
+    if (this.jctState?.phase === 'viaduct') {
+      const pose = sampleJctOverpassWorld(
+        this.jctState.worldS,
+        this.jctState.t,
+        this.jctState.lateralOffset + side * spec.HALF_WIDTH_M,
+      );
+      contactX = pose.x;
+      contactY = pose.y + 0.35;
+      contactZ = pose.z;
+    } else {
+      const roadX = roadCenterX(this.playerS);
+      contactX = roadX + this.playerLaneOffset + side * spec.HALF_WIDTH_M;
+      contactY = getSurfaceElevationAt(this.playerS, this.playerLaneOffset) + 0.35;
+      contactZ = -this.playerS;
+    }
+
+    if (intoWallVel > 1.25) {
+      const severity = Math.min(1, (intoWallVel - 0.8) / 6.2 + absSpeedMs / 150);
+      this.audio.playImpact(severity, isCurb ? 'curb' : 'guardrail');
+      this.cameraShake = Math.max(this.cameraShake, 0.22 + severity * 0.48);
+      this.impactRollVel += -side * (1.2 + severity * 2.4);
+      this.impactPitchVel += -0.6 - severity * 1.1;
+      this.impactYawKick += -side * (0.045 + severity * 0.095);
+      this.camImpactRoll += -side * (0.018 + severity * 0.036);
+      this.impactShock = Math.max(this.impactShock, 0.16 + severity * 0.42);
+      this.impactGripPenalty = Math.max(this.impactGripPenalty, 0.25 + severity * 0.35);
+      this.playerLatVel = -side * Math.max(1.1, intoWallVel * (this.vehicleType === 'bike' ? 0.46 : 0.36));
+      this.playerSpeedMs *= 1 - Math.min(0.22, 0.025 + severity * 0.085);
+
+      this.world.emitCollisionBurst(
+        contactX,
+        contactY,
+        contactZ,
+        -side,
+        0,
+        this.playerSpeedMs,
+        severity,
+        isCurb ? 'curb' : 'guardrail',
+        false,
+      );
+    } else {
+      this.playerLatVel = side < 0 ? Math.max(0, -this.playerLatVel * 0.25) : Math.min(0, -this.playerLatVel * 0.25);
+      if (pressingIntoWall && absSpeedMs > 6) {
+        const scrapeStrength = Math.min(1, absSpeedMs / 58);
+        this.scrapeAmount = Math.max(this.scrapeAmount, scrapeStrength);
+        this.playerSpeedMs *= Math.max(0.85, 1 - 0.42 * dt);
+        this.cameraShake = Math.max(this.cameraShake, 0.07 + scrapeStrength * 0.12);
+        this.impactRollVel += -side * 0.22 * scrapeStrength;
+        if (this.scrapeSparkTimer <= 0) {
+          this.scrapeSparkTimer = 0.045;
+          this.world.emitCollisionBurst(
+            contactX,
+            contactY,
+            contactZ,
+            -side,
+            0,
+            this.playerSpeedMs,
+            0.35 + scrapeStrength * 0.35,
+            isCurb ? 'curb' : 'guardrail',
+            true,
+          );
+        }
+      }
+    }
   }
 
   private sampleTrafficCruiseKmh(archetype: TrafficArchetype, s: number): number {
@@ -2610,6 +2777,24 @@ export class HighwayEngine {
         tv.laneChangeLatVel = 0;
       }
 
+      if (tv.crashTimer > 0) {
+        tv.crashTimer = Math.max(0, tv.crashTimer - dt);
+        tv.isBraking = true;
+        tv.speedMs = THREE.MathUtils.damp(tv.speedMs, Math.min(tv.cruiseSpeedMs * 0.55, 16), 2.2, dt);
+        tv.laneOffset = THREE.MathUtils.clamp(tv.laneOffset + tv.crashLatVel * dt, -5.8, 5.8);
+        tv.crashLatVel = THREE.MathUtils.damp(tv.crashLatVel, 0, 5.2, dt);
+        tv.crashYaw = THREE.MathUtils.damp(tv.crashYaw + tv.crashYawVel * dt, 0, 4.4, dt);
+        tv.crashYawVel = THREE.MathUtils.damp(tv.crashYawVel, 0, 5.8, dt);
+        tv.crashRoll = THREE.MathUtils.damp(tv.crashRoll + tv.crashRollVel * dt, 0, 5.5, dt);
+        tv.crashRollVel = THREE.MathUtils.damp(tv.crashRollVel, 0, 7.2, dt);
+      } else {
+        tv.crashYaw = THREE.MathUtils.damp(tv.crashYaw, 0, 6, dt);
+        tv.crashRoll = THREE.MathUtils.damp(tv.crashRoll, 0, 8, dt);
+      }
+      if (tv.hazardTimer > 0) {
+        tv.hazardTimer = Math.max(0, tv.hazardTimer - dt);
+      }
+
       tv.s += tv.speedMs * dt;
 
       const relS = tv.s - refS;
@@ -2651,6 +2836,13 @@ export class HighwayEngine {
         tv.laneChangeLatVel = 0;
         tv.nearMissAwarded = false;
         tv.patrolWarned = false;
+        tv.crashTimer = 0;
+        tv.crashYaw = 0;
+        tv.crashYawVel = 0;
+        tv.crashRoll = 0;
+        tv.crashRollVel = 0;
+        tv.crashLatVel = 0;
+        tv.hazardTimer = 0;
         tv.cruiseSpeedMs = this.sampleTrafficCruiseKmh(tv.archetype, tv.s) / 3.6;
         tv.speedMs = tv.cruiseSpeedMs;
       }
@@ -2661,17 +2853,18 @@ export class HighwayEngine {
       const laneChangeYaw = tv.speedMs > 1 ? Math.atan2(-tv.laneChangeLatVel, tv.speedMs) * 0.9 : 0;
       const tPitch = Math.atan(roadElevationDY(tv.s));
       tv.rig.root.position.set(tx, ty, -tv.s);
-      tv.rig.root.rotation.set(tPitch, tYaw + laneChangeYaw, 0);
+      tv.rig.root.rotation.set(tPitch, tYaw + laneChangeYaw + tv.crashYaw, tv.crashRoll);
 
       for (const w of tv.rig.wheels) {
         w.rotation.x -= (tv.speedMs / 0.34) * dt;
       }
 
       const inTun = isTunnelAt(tv.s);
+      const hazardOn = tv.hazardTimer > 0 && blinkPhase;
       tv.rig.tailLightMat.emissiveIntensity = tv.isBraking ? 4.2 : headlightsOn || inTun ? 1.5 : 0.35;
       tv.rig.headLightMat.emissiveIntensity = headlightsOn || inTun ? 2.4 : 0.25;
-      tv.rig.leftBlinkerMat.emissiveIntensity = tv.blinkerDir === -1 && blinkPhase ? 3.8 : 0.0;
-      tv.rig.rightBlinkerMat.emissiveIntensity = tv.blinkerDir === 1 && blinkPhase ? 3.8 : 0.0;
+      tv.rig.leftBlinkerMat.emissiveIntensity = hazardOn || (tv.blinkerDir === -1 && blinkPhase) ? 3.8 : 0.0;
+      tv.rig.rightBlinkerMat.emissiveIntensity = hazardOn || (tv.blinkerDir === 1 && blinkPhase) ? 3.8 : 0.0;
 
       if (tv.rig.patrolLightLeftMat && tv.rig.patrolLightRightMat) {
         tv.rig.patrolLightLeftMat.emissiveIntensity = patrolPhase ? 3.5 : 0.2;
@@ -2688,21 +2881,91 @@ export class HighwayEngine {
         const dX = tv.laneOffset - this.playerLaneOffset;
 
         if (Math.abs(dS) < halfLenSum && Math.abs(dX) < halfWidthSum) {
-          const relVel = Math.max(8, this.playerSpeedMs - tv.speedMs);
-          this.audio.playImpact(Math.min(1, relVel / 45));
-          this.cameraShake = 0.65;
+          const overlapS = halfLenSum - Math.abs(dS);
+          const overlapX = halfWidthSum - Math.abs(dX);
+          const isRearOrFront = overlapX > overlapS * 0.82 || Math.abs(dX) < halfWidthSum * 0.58;
+          const relLong = Math.max(0, dS > 0 ? this.playerSpeedMs - tv.speedMs : tv.speedMs - this.playerSpeedMs);
+          const relLat = Math.abs(this.playerLatVel - tv.laneChangeLatVel);
+          const impactSpeed = isRearOrFront ? relLong : Math.hypot(relLong * 0.55, relLat * 1.45);
+          const severity = THREE.MathUtils.clamp(impactSpeed / 36, 0.2, 1.0);
+
+          const mPlayer = playerSpec.MASS_KG;
+          const mNpc = TRAFFIC_MASS_KG[tv.archetype];
+          const totalMass = mPlayer + mNpc;
+          const playerShare = mNpc / totalMass;
+          const npcShare = mPlayer / totalMass;
+          const restitution = 0.28;
+
+          this.audio.playImpact(severity, 'vehicle');
+          this.cameraShake = Math.max(this.cameraShake, 0.38 + severity * 0.78);
           this.nearMissStreak = 0;
 
-          if (dS > 0) {
-            this.playerSpeedMs = Math.max(tv.speedMs * 0.85, this.playerSpeedMs - relVel * 0.55);
-            this.playerS = tv.s - halfLenSum - 0.3;
+          if (isRearOrFront) {
+            const impulseV = (1 + restitution) * Math.max(5.5, relLong);
+            if (dS > 0) {
+              this.playerSpeedMs = Math.max(8, this.playerSpeedMs - impulseV * playerShare);
+              tv.speedMs = Math.min(54, tv.speedMs + impulseV * npcShare);
+              this.playerS = tv.s - halfLenSum - 0.35;
+              this.impactPitchVel -= 1.6 + severity * 3.1; // Nose dive
+            } else {
+              this.playerSpeedMs = Math.min(playerSpec.MAX_SPEED_MS, this.playerSpeedMs + impulseV * npcShare * 0.35);
+              tv.speedMs = Math.max(10, tv.speedMs - impulseV * 0.45);
+              this.playerS = tv.s + halfLenSum + 0.35;
+              this.impactPitchVel += 1.2 + severity * 2.2;
+            }
           } else {
-            this.playerSpeedMs *= 0.85;
+            // Sideswipe friction scrub
+            this.playerSpeedMs *= 1 - Math.min(0.24, 0.04 + severity * 0.12);
+            tv.speedMs = Math.max(12, tv.speedMs * 0.94);
           }
+
           const pushDir = dX >= 0 ? -1 : 1;
-          this.playerLatVel = pushDir * 4.5;
-          this.playerLaneOffset += pushDir * 0.45;
-          tv.speedMs = Math.min(38, tv.speedMs + 4);
+          const lateralKick = Math.max(2.6, (3.4 + impactSpeed * 0.14) * (0.55 + 0.72 * playerShare));
+          this.playerLatVel = pushDir * lateralKick;
+          this.playerLaneOffset += pushDir * Math.min(0.65, 0.28 + overlapX * 0.45);
+
+          // NPC post-crash spin, wobble & emergency hazard activation
+          tv.crashTimer = 3.6 + severity * 1.9;
+          tv.hazardTimer = 7.5;
+          tv.isBraking = true;
+          tv.crashLatVel += -pushDir * Math.max(1.4, (2.2 + impactSpeed * 0.16) * (0.42 + 1.15 * npcShare));
+          tv.crashYawVel += (dX >= 0 ? 1 : -1) * (isRearOrFront ? 0.6 : 1.35) * (0.35 + npcShare) * (0.55 + severity);
+          tv.crashRollVel += -pushDir * (1.2 + severity * 2.2);
+
+          // Player chassis, grip loss & camera G-force shock
+          this.impactRollVel += pushDir * (1.5 + severity * 3.1);
+          this.impactYawKick += -pushDir * (0.055 + severity * 0.15);
+          this.impactGripPenalty = Math.max(this.impactGripPenalty, 0.45 + severity * 0.55);
+          this.camImpactZ = Math.max(this.camImpactZ, (dS > 0 ? 0.3 : -0.18) * (0.5 + severity));
+          this.camImpactRoll += pushDir * (0.024 + severity * 0.055);
+          this.impactShock = Math.max(this.impactShock, 0.32 + severity * 0.68);
+          if (severity > 0.62 && this.hitStopTimer <= 0) {
+            this.hitStopTimer = 0.036;
+          }
+
+          // Emit 3D sparks, bumper/lens debris & smoke at exact vehicle contact plane
+          const contactS = THREE.MathUtils.lerp(this.playerS, tv.s, 0.5);
+          const contactLane = THREE.MathUtils.lerp(this.playerLaneOffset, tv.laneOffset, 0.5);
+          this.world.emitCollisionBurst(
+            roadCenterX(contactS) + contactLane,
+            getSurfaceElevationAt(contactS, contactLane) + 0.55,
+            -contactS,
+            pushDir,
+            dS > 0 ? 0.65 : -0.65,
+            this.playerSpeedMs,
+            severity,
+            'vehicle',
+            false,
+          );
+
+          if (this.crashBannerCooldown <= 0 && severity > 0.45) {
+            this.crashBannerCooldown = 8.0;
+            this.pushSafetyBanner({
+              title: '【車両接触！姿勢制御＆減速中】',
+              body: '接触衝撃で一時的にタイヤグリップが低下しています。車間距離と車線確認に注意！',
+              tone: 'warning',
+            });
+          }
         } else if (!tv.nearMissAwarded && dS < -halfLenSum && dS > -halfLenSum - 6) {
           tv.nearMissAwarded = true;
           this.overtakeCount++;
@@ -2917,7 +3180,7 @@ export class HighwayEngine {
       }
 
       const baseBehind = isBike ? (isMobileLandscape ? 4.4 : 4.7) : isMobileLandscape ? 5.55 : 5.85;
-      const distBehind = baseBehind + speedNorm * 0.4 + this.camLongOffset;
+      const distBehind = baseBehind + speedNorm * 0.4 + this.camLongOffset - this.camImpactZ * 1.4;
       const height = (isBike ? 1.82 : isMobileLandscape ? 2.06 : 2.18) + speedNorm * 0.06;
       const latFollow = isAttract || this.inFreePlaza ? 0 : -this.playerLatVel * 0.05;
       const anchorZ = !isAttract && this.inFreePlaza ? this.camLagZ : carZ;
@@ -2936,7 +3199,7 @@ export class HighwayEngine {
       this.camInitialized = true;
     } else if (this.cameraMode === CameraMode.Hood) {
       const hoodPitchBias = -this.playerPitch * 0.6;
-      const hoodBack = isBike ? -0.04 : -0.22;
+      const hoodBack = (isBike ? -0.04 : -0.22) + this.camImpactZ * 0.45;
       const hoodHeight = isBike ? 1.24 : 1.24;
       this._desiredCamPos.set(
         carX + fwdX * hoodBack + microVib * 0.35,
@@ -2952,7 +3215,7 @@ export class HighwayEngine {
       this.camLook.copy(this._desiredCamLook);
       this.camInitialized = true;
     } else {
-      const bumperFwd = spec.HALF_LENGTH_M + (isBike ? 0.16 : 0.08);
+      const bumperFwd = spec.HALF_LENGTH_M + (isBike ? 0.16 : 0.08) + this.camImpactZ * 0.35;
       this._desiredCamPos.set(
         carX + fwdX * bumperFwd + microVib * 0.4,
         roadY + (isBike ? 0.78 : 0.66) + microVib * 0.4,
@@ -2970,6 +3233,9 @@ export class HighwayEngine {
 
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    if (Math.abs(this.camImpactRoll) > 0.0004) {
+      this.camera.rotateZ(this.camImpactRoll);
+    }
   }
 
   private emitTelemetry(

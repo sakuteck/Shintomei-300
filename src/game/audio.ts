@@ -31,8 +31,13 @@ export class HighwayAudioEngine {
   private brakeRaspFilter: BiquadFilterNode | null = null;
   private brakeRaspGain: GainNode | null = null;
 
+  private scrapeFilter: BiquadFilterNode | null = null;
+  private scrapeRaspFilter: BiquadFilterNode | null = null;
+  private scrapeGain: GainNode | null = null;
+
   private reverseOsc: OscillatorNode | null = null;
   private reverseGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
 
   private initialized = false;
   private muted = false;
@@ -141,13 +146,14 @@ export class HighwayAudioEngine {
     this.evOsc2 = evOsc2;
     this.evGain = evGain;
 
-    // Noise buffer for wind, rain, tire screech
+    // Noise buffer for wind, rain, tire screech, brakes & metallic collisions
     const bufferSize = ctx.sampleRate * 2;
     const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
       data[i] = Math.random() * 2 - 1;
     }
+    this.noiseBuffer = noiseBuffer;
 
     // Wind rush
     const windSrc = ctx.createBufferSource();
@@ -232,6 +238,30 @@ export class HighwayAudioEngine {
     this.brakeRaspFilter = brakeRaspFilter;
     this.brakeRaspGain = brakeRaspGain;
 
+    // Continuous metallic guardrail scrape channel
+    const scrapeSrc = ctx.createBufferSource();
+    scrapeSrc.buffer = noiseBuffer;
+    scrapeSrc.loop = true;
+    const scrapeFilter = ctx.createBiquadFilter();
+    scrapeFilter.type = 'bandpass';
+    scrapeFilter.frequency.value = 1150;
+    scrapeFilter.Q.value = 3.2;
+    const scrapeRaspFilter = ctx.createBiquadFilter();
+    scrapeRaspFilter.type = 'bandpass';
+    scrapeRaspFilter.frequency.value = 2650;
+    scrapeRaspFilter.Q.value = 5.0;
+    const scrapeGain = ctx.createGain();
+    scrapeGain.gain.value = 0;
+    scrapeSrc.connect(scrapeFilter);
+    scrapeSrc.connect(scrapeRaspFilter);
+    scrapeFilter.connect(scrapeGain);
+    scrapeRaspFilter.connect(scrapeGain);
+    scrapeGain.connect(master);
+    scrapeSrc.start();
+    this.scrapeFilter = scrapeFilter;
+    this.scrapeRaspFilter = scrapeRaspFilter;
+    this.scrapeGain = scrapeGain;
+
     // Reverse gear straight-cut transmission whine
     const reverseOsc = ctx.createOscillator();
     reverseOsc.type = 'triangle';
@@ -257,6 +287,7 @@ export class HighwayAudioEngine {
     isReversing?: boolean;
     rainAmount: number;
     tireSlip: number;
+    scrapeAmount?: number;
     inTunnel: boolean;
   }): void {
     if (!this.initialized || !this.ctx) return;
@@ -271,6 +302,7 @@ export class HighwayAudioEngine {
       this.screechGain?.gain.setTargetAtTime(0, now, 0.08);
       this.brakeLowGain?.gain.setTargetAtTime(0, now, 0.06);
       this.brakeRaspGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.scrapeGain?.gain.setTargetAtTime(0, now, 0.05);
       this.reverseGain?.gain.setTargetAtTime(0, now, 0.06);
       return;
     }
@@ -340,8 +372,18 @@ export class HighwayAudioEngine {
     this.rainGain?.gain.setTargetAtTime(rainVol, now, 0.1);
 
     // Tire screech
-    const screechVol = Math.max(0, Math.min(0.14, params.tireSlip * 0.16));
+    const screechVol = Math.max(0, Math.min(0.16, params.tireSlip * 0.17));
     this.screechGain?.gain.setTargetAtTime(screechVol, now, 0.04);
+
+    // Metallic guardrail scrape
+    const scrapeAmt = Math.max(0, Math.min(1, params.scrapeAmount ?? 0));
+    this.scrapeFilter?.frequency.setTargetAtTime(920 + speedRatio * 1100, now, 0.035);
+    this.scrapeRaspFilter?.frequency.setTargetAtTime(2150 + speedRatio * 1650, now, 0.035);
+    this.scrapeGain?.gain.setTargetAtTime(
+      scrapeAmt * (0.045 + 0.145 * speedRatio) * tunnelBoost,
+      now,
+      0.035,
+    );
 
     // Brake friction sound (distinct hydraulic pad bite + high rotor friction while braking)
     const brakeMovingFactor = Math.max(0, Math.min(1, absSpeedKmh / 22));
@@ -359,23 +401,68 @@ export class HighwayAudioEngine {
     this.reverseGain?.gain.setTargetAtTime(revVol, now, 0.05);
   }
 
-  public playImpact(severity: number): void {
+  public playImpact(severity: number, kind: 'vehicle' | 'guardrail' | 'curb' = 'vehicle'): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
+    const sev = Math.max(0.08, Math.min(1, severity));
 
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 0.22);
+    // Layer 1: Deep chassis sub-bass impact thud
+    const thumpOsc = this.ctx.createOscillator();
+    thumpOsc.type = kind === 'vehicle' ? 'triangle' : 'sine';
+    const startFreq = kind === 'vehicle' ? 128 + sev * 32 : 165 + sev * 45;
+    thumpOsc.frequency.setValueAtTime(startFreq, now);
+    thumpOsc.frequency.exponentialRampToValueAtTime(26, now + 0.18 + sev * 0.12);
 
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(Math.min(0.55, 0.2 + severity * 0.35), now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    const thumpGain = this.ctx.createGain();
+    const thumpPeak = Math.min(0.68, (kind === 'vehicle' ? 0.24 : 0.16) + sev * 0.42);
+    thumpGain.gain.setValueAtTime(thumpPeak, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22 + sev * 0.14);
 
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.27);
+    thumpOsc.connect(thumpGain);
+    thumpGain.connect(this.masterGain);
+    thumpOsc.start(now);
+    thumpOsc.stop(now + 0.38);
+
+    // Layer 2: Sheet-metal crunch / structural crumple noise burst
+    if (this.noiseBuffer) {
+      const crunchSrc = this.ctx.createBufferSource();
+      crunchSrc.buffer = this.noiseBuffer;
+
+      const crunchFilter = this.ctx.createBiquadFilter();
+      crunchFilter.type = 'bandpass';
+      crunchFilter.Q.value = kind === 'guardrail' ? 3.4 : 1.8;
+      crunchFilter.frequency.setValueAtTime(kind === 'guardrail' ? 2100 : 1350 + sev * 600, now);
+      crunchFilter.frequency.exponentialRampToValueAtTime(320, now + 0.18 + sev * 0.16);
+
+      const crunchGain = this.ctx.createGain();
+      const crunchPeak = Math.min(0.5, (kind === 'guardrail' ? 0.16 : 0.18) + sev * 0.32);
+      crunchGain.gain.setValueAtTime(crunchPeak, now);
+      crunchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2 + sev * 0.18);
+
+      crunchSrc.connect(crunchFilter);
+      crunchFilter.connect(crunchGain);
+      crunchGain.connect(this.masterGain);
+      crunchSrc.start(now, Math.random() * 0.8, 0.42);
+    }
+
+    // Layer 3: High-frequency metallic / glass shard transient on harder crashes
+    if (sev > 0.42 && kind !== 'curb') {
+      for (const freq of [2380, 3540]) {
+        const pingOsc = this.ctx.createOscillator();
+        pingOsc.type = 'sine';
+        pingOsc.frequency.setValueAtTime(freq * (0.94 + Math.random() * 0.12), now);
+        pingOsc.frequency.exponentialRampToValueAtTime(freq * 0.55, now + 0.14);
+
+        const pingGain = this.ctx.createGain();
+        pingGain.gain.setValueAtTime(0.04 * sev, now);
+        pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+        pingOsc.connect(pingGain);
+        pingGain.connect(this.masterGain);
+        pingOsc.start(now);
+        pingOsc.stop(now + 0.15);
+      }
+    }
   }
 
   public playChime(type: 'nearMiss' | 'alert' | 'park'): void {
