@@ -18,6 +18,7 @@ export interface PlayerCarRig {
   brakeRotorMat: THREE.MeshStandardMaterial;
   exhaustFlameGroup: THREE.Group;
   exhaustFlameMat: THREE.MeshBasicMaterial;
+  riderGroup?: THREE.Group;
 }
 
 export interface TrafficCarRig {
@@ -810,7 +811,10 @@ export function createPlayerBike(
   headLightBeamRight.position.set(0.1, 0.78, -0.96);
   bodyPivot.add(headLightBeamRight);
 
-  // Rider Silhouette inside bodyPivot (leans seamlessly with the bike!)
+  // Rider Silhouette inside bodyPivot (leans seamlessly with the bike, hidden in onboard/bumper cameras)
+  const riderGroup = new THREE.Group();
+  bodyPivot.add(riderGroup);
+
   const suitMat = new THREE.MeshStandardMaterial({ color: 0x181b22, roughness: 0.65, metalness: 0.15 });
   const accentSuitMat = new THREE.MeshStandardMaterial({ color: paintSpec.hex, roughness: 0.45 });
   const visorMat = new THREE.MeshPhysicalMaterial({
@@ -822,40 +826,40 @@ export function createPlayerBike(
 
   const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.3), suitMat);
   pelvis.position.set(0, 0.94, 0.25);
-  bodyPivot.add(pelvis);
+  riderGroup.add(pelvis);
 
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.46, 0.28), suitMat);
   torso.position.set(0, 1.18, 0.06);
   torso.rotation.x = -0.82;
   torso.castShadow = !isSoftwareGl;
-  bodyPivot.add(torso);
+  riderGroup.add(torso);
 
   const speedHump = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.26, 0.12), accentSuitMat);
   speedHump.position.set(0, 1.24, 0.14);
   speedHump.rotation.x = -0.82;
-  bodyPivot.add(speedHump);
+  riderGroup.add(speedHump);
 
   const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 14), paintMaterial);
   helmet.position.set(0, 1.36, -0.2);
   helmet.scale.set(0.92, 1.0, 1.18);
   helmet.castShadow = !isSoftwareGl;
-  bodyPivot.add(helmet);
+  riderGroup.add(helmet);
 
   const visor = new THREE.Mesh(new THREE.SphereGeometry(0.135, 14, 10, 0, Math.PI, 0.35, 0.7), visorMat);
   visor.rotation.y = Math.PI;
   visor.position.set(0, 1.36, -0.23);
-  bodyPivot.add(visor);
+  riderGroup.add(visor);
 
   for (const side of [-1, 1]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.38, 0.16), suitMat);
     leg.position.set(side * 0.19, 0.72, 0.08);
     leg.rotation.x = 0.45;
-    bodyPivot.add(leg);
+    riderGroup.add(leg);
 
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.38, 0.1), suitMat);
     arm.position.set(side * 0.21, 1.06, -0.24);
     arm.rotation.x = 0.75;
-    bodyPivot.add(arm);
+    riderGroup.add(arm);
   }
 
   // Front Steer Assembly (Inverted Gold Forks, Clip-ons, Front Fender, 17" Tire & Twin Discs)
@@ -948,6 +952,7 @@ export function createPlayerBike(
     brakeRotorMat,
     exhaustFlameGroup,
     exhaustFlameMat,
+    riderGroup,
   };
 }
 

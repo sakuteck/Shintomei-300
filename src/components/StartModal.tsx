@@ -1,18 +1,28 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CarPaintId,
   DeviceMode,
+  GpuTier,
+  GraphicsFeatureKey,
+  GraphicsSettings,
   LiveWeatherInfo,
   QualityMode,
   TrafficDensity,
   VehicleType,
   WeatherMode,
 } from '../types/game';
-import { CAR_PAINTS, TRAFFIC_PRESETS, WEATHER_CONFIG } from '../game/constants';
+import {
+  CAR_PAINTS,
+  GRAPHICS_FEATURE_ITEMS,
+  TRAFFIC_PRESETS,
+  WEATHER_CONFIG,
+} from '../game/constants';
 import {
   AlertTriangle,
   Bike,
   CarFront,
+  ChevronDown,
+  ChevronUp,
   CloudSun,
   Flame,
   Gauge,
@@ -24,6 +34,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Zap,
@@ -42,6 +53,8 @@ interface StartModalProps {
   liveWeatherLoading: boolean;
   trafficDensity: TrafficDensity;
   qualityMode: QualityMode;
+  gpuTier: GpuTier;
+  graphicsSettings: GraphicsSettings;
   onChangeDeviceMode: (mode: DeviceMode) => void;
   onSelectVehicleType: (type: VehicleType) => void;
   onSelectPaint: (paint: CarPaintId) => void;
@@ -49,6 +62,8 @@ interface StartModalProps {
   onSyncGeoWeather: () => void;
   onSelectTraffic: (density: TrafficDensity) => void;
   onSelectQuality: (mode: QualityMode) => void;
+  onSelectGraphicsPreset: (preset: 'ultra' | 'igpu' | 'standard') => void;
+  onToggleGraphicsFeature: (key: GraphicsFeatureKey) => void;
   onStartOrResume: () => void;
   onStartFullscreenUltra: () => void;
   onRestart: () => void;
@@ -68,6 +83,8 @@ export const StartModal: React.FC<StartModalProps> = ({
   liveWeatherLoading,
   trafficDensity,
   qualityMode,
+  gpuTier,
+  graphicsSettings,
   onChangeDeviceMode,
   onSelectVehicleType,
   onSelectPaint,
@@ -75,13 +92,25 @@ export const StartModal: React.FC<StartModalProps> = ({
   onSyncGeoWeather,
   onSelectTraffic,
   onSelectQuality,
+  onSelectGraphicsPreset,
+  onToggleGraphicsFeature,
   onStartOrResume,
   onStartFullscreenUltra,
   onRestart,
   onReturnToTitle,
   onExitJctBranch,
 }) => {
+  const [showAdvancedFx, setShowAdvancedFx] = useState(false);
+
   if (!isOpen) return null;
+
+  const activeFxCount = GRAPHICS_FEATURE_ITEMS.filter((item) => graphicsSettings[item.key]).length;
+  const gpuLabel =
+    gpuTier === 'discrete'
+      ? '専用GPU検出 (フル機能推奨)'
+      : gpuTier === 'integrated'
+        ? '内蔵GPU検出 (軽量シェーダー自動適用)'
+        : 'ソフトウェア描画';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe bg-[#05080f]/80 pointer-events-auto">
@@ -223,23 +252,34 @@ export const StartModal: React.FC<StartModalProps> = ({
 
             <div className="space-y-1.5">
               <div className="text-xs font-medium text-slate-400">グラフィック画質</div>
-              <div className="grid grid-cols-2 gap-1 bg-[#090d15] p-1 rounded-lg border border-slate-800">
+              <div className="grid grid-cols-3 gap-1 bg-[#090d15] p-1 rounded-lg border border-slate-800">
                 <button
                   type="button"
-                  onClick={() => onSelectQuality(QualityMode.Ultra)}
-                  className={`px-2 py-1.5 rounded text-xs font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
-                    qualityMode === QualityMode.Ultra
+                  onClick={() => onSelectGraphicsPreset('ultra')}
+                  className={`px-1.5 py-1.5 rounded text-[11px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                    qualityMode === QualityMode.Ultra && graphicsSettings.highResAA
                       ? 'bg-sky-600 text-white'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <Sparkles className="w-3 h-3" />
-                  <span>超高画質</span>
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span>全ON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectGraphicsPreset('igpu')}
+                  className={`px-1.5 py-1.5 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    qualityMode === QualityMode.Ultra && !graphicsSettings.highResAA
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  内蔵GPU向け
                 </button>
                 <button
                   type="button"
                   onClick={() => onSelectQuality(QualityMode.Standard)}
-                  className={`px-2 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-1.5 py-1.5 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                     qualityMode === QualityMode.Standard
                       ? 'bg-slate-700 text-white'
                       : 'text-slate-400 hover:text-slate-200'
@@ -269,6 +309,76 @@ export const StartModal: React.FC<StartModalProps> = ({
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Per-Feature Manual Graphics Toggles */}
+          <div className="rounded-xl bg-[#090d15] border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFx((v) => !v)}
+              className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs text-slate-200 hover:text-white transition-colors"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className="font-bold whitespace-nowrap">
+                  手動で各グラフィック項目をオン/オフ ({activeFxCount}/{GRAPHICS_FEATURE_ITEMS.length})
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700 hidden sm:inline truncate">
+                  {gpuLabel}
+                </span>
+              </div>
+              {showAdvancedFx ? (
+                <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+            </button>
+
+            {showAdvancedFx && (
+              <div className="px-3 pb-3 pt-1 border-t border-slate-800/80 space-y-2">
+                {gpuTier === 'software' && (
+                  <div className="text-[11px] text-amber-300 bg-amber-950/50 border border-amber-500/40 rounded-lg px-2.5 py-1.5">
+                    ソフトウェア描画環境のため、一部GPU専用シェーダー効果は負荷軽減のためスキップされます。
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {GRAPHICS_FEATURE_ITEMS.map((item) => {
+                    const enabled = graphicsSettings[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => onToggleGraphicsFeature(item.key)}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                          enabled
+                            ? 'bg-sky-950/60 border-sky-500/60 text-white'
+                            : 'bg-[#0c121e] border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold flex items-center gap-1.5 truncate">
+                            <span className="truncate">{item.label}</span>
+                            {!item.igpuFriendly && (
+                              <span className="text-[9px] px-1 rounded bg-amber-900/70 text-amber-300 border border-amber-500/40 shrink-0">
+                                重負荷
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">{item.desc}</div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            enabled ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {enabled ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">

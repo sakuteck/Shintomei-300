@@ -4,6 +4,9 @@ import {
   CameraMode,
   CarPaintId,
   DeviceMode,
+  GpuTier,
+  GraphicsFeatureKey,
+  GraphicsSettings,
   InputState,
   LiveWeatherInfo,
   QualityMode,
@@ -12,7 +15,7 @@ import {
   TrafficDensity,
   WeatherMode,
 } from '../types/game';
-import { CAR_PAINTS, WEATHER_CONFIG } from '../game/constants';
+import { CAR_PAINTS, GRAPHICS_FEATURE_ITEMS, WEATHER_CONFIG } from '../game/constants';
 import {
   AlertTriangle,
   Camera,
@@ -29,9 +32,11 @@ import {
   Minimize2,
   Pause,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 
@@ -47,6 +52,8 @@ interface HudOverlayProps {
   cameraMode: CameraMode;
   trafficDensity: TrafficDensity;
   qualityMode: QualityMode;
+  gpuTier: GpuTier;
+  graphicsSettings: GraphicsSettings;
   paint: CarPaintId;
   muted: boolean;
   isFullscreen: boolean;
@@ -61,6 +68,8 @@ interface HudOverlayProps {
   onSelectCamera: (mode: CameraMode) => void;
   onSelectTraffic: (density: TrafficDensity) => void;
   onSelectQuality: (mode: QualityMode) => void;
+  onSelectGraphicsPreset: (preset: 'ultra' | 'igpu' | 'standard') => void;
+  onToggleGraphicsFeature: (key: GraphicsFeatureKey) => void;
   onSelectPaint: (paint: CarPaintId) => void;
   onToggleMute: () => void;
   onPause: () => void;
@@ -82,6 +91,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   cameraMode,
   trafficDensity,
   qualityMode,
+  gpuTier,
+  graphicsSettings,
   paint,
   muted,
   isFullscreen,
@@ -96,6 +107,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onSelectCamera,
   onSelectTraffic,
   onSelectQuality,
+  onSelectGraphicsPreset,
+  onToggleGraphicsFeature,
   onSelectPaint,
   onToggleMute,
   onPause,
@@ -105,6 +118,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onShowLegalGuide,
 }) => {
   const [showMobileControls, setShowMobileControls] = useState(false);
+  const [showFxPanel, setShowFxPanel] = useState(false);
+  const activeFxCount = GRAPHICS_FEATURE_ITEMS.filter((item) => graphicsSettings[item.key]).length;
+  const gpuTierBadge =
+    gpuTier === 'discrete'
+      ? '専用GPU フル対応'
+      : gpuTier === 'integrated'
+        ? '内蔵GPU (iGPU) 最適化'
+        : 'ソフトウェア描画';
 
   const weatherCfg = WEATHER_CONFIG[telemetry.activeWeather];
   const speedRounded = Math.abs(Math.round(telemetry.speedKmh));
@@ -826,6 +847,97 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
           {/* Bottom-Center: Collapsible Unified Control Dock */}
           <div className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[94vw]">
+            {showFxPanel && !dockCollapsed && (
+              <div className="mb-2 w-[min(92vw,640px)] max-h-[54vh] overflow-y-auto rounded-xl bg-[#090f1a]/96 border border-slate-700/90 p-3 shadow-2xl space-y-2.5 text-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal className="w-4 h-4 text-sky-400" />
+                    <span className="text-xs font-bold text-white">グラフィック個別オン/オフ</span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">
+                      {gpuTierBadge}
+                    </span>
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      ({activeFxCount}/{GRAPHICS_FEATURE_ITEMS.length})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectGraphicsPreset('ultra')}
+                      className="px-2 py-1 rounded bg-sky-600/90 hover:bg-sky-500 text-white text-[11px] font-semibold transition-colors"
+                    >
+                      全ON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectGraphicsPreset('igpu')}
+                      className="px-2 py-1 rounded bg-emerald-700/90 hover:bg-emerald-600 text-white text-[11px] font-semibold transition-colors"
+                    >
+                      内蔵GPU最適化
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectGraphicsPreset('standard')}
+                      className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11px] font-semibold transition-colors"
+                    >
+                      全OFF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFxPanel(false)}
+                      aria-label="閉じる"
+                      className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {gpuTier === 'software' && (
+                  <div className="text-[11px] text-amber-300 bg-amber-950/50 border border-amber-500/40 rounded-lg px-2.5 py-1.5">
+                    現在はソフトウェア描画のため、一部GPU専用シェーダー効果は無効化されています。
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {GRAPHICS_FEATURE_ITEMS.map((item) => {
+                    const enabled = graphicsSettings[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => onToggleGraphicsFeature(item.key)}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                          enabled
+                            ? 'bg-sky-950/60 border-sky-500/60 text-white'
+                            : 'bg-[#05080f] border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold flex items-center gap-1.5 truncate">
+                            <span className="truncate">{item.label}</span>
+                            {!item.igpuFriendly && (
+                              <span className="text-[9px] px-1 py-0.2 rounded bg-amber-900/70 text-amber-300 border border-amber-500/40 shrink-0">
+                                重負荷
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">{item.desc}</div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            enabled ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {enabled ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={onToggleDock}
@@ -849,7 +961,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     }`}
                   >
                     <Sparkles className="w-3 h-3" />
-                    <span>超高画質</span>
+                    <span>{gpuTier === 'integrated' ? '高画質(iGPU)' : '超高画質'}</span>
                   </button>
                   <button
                     type="button"
@@ -861,6 +973,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     }`}
                   >
                     標準
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFxPanel((v) => !v)}
+                    title="各グラフィック機能を個別にオン/オフ"
+                    className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      showFxPanel
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    <span>詳細({activeFxCount})</span>
                   </button>
                 </div>
 

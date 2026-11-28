@@ -6,13 +6,21 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { StartModal } from './components/StartModal';
 import { TitleScreen } from './components/TitleScreen';
 import { HighwayEngine } from './game/HighwayEngine';
-import { WEATHER_CONFIG } from './game/constants';
+import {
+  IGPU_GRAPHICS_SETTINGS,
+  STANDARD_GRAPHICS_SETTINGS,
+  ULTRA_GRAPHICS_SETTINGS,
+  WEATHER_CONFIG,
+} from './game/constants';
 import { fetchRealWeather } from './game/liveWeather';
 import {
   ActiveWeather,
   CameraMode,
   CarPaintId,
   DeviceMode,
+  GpuTier,
+  GraphicsFeatureKey,
+  GraphicsSettings,
   IcClearSummary,
   InputState,
   LiveWeatherInfo,
@@ -96,17 +104,17 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   nearMissCount: 0,
   nearMissStreak: 0,
   score: 0,
-  kilometerPost: 12.9,
-  currentRegionName: '次の 伊勢原JCT まで 0.9km',
+  kilometerPost: 0.0,
+  currentRegionName: '次の 厚木南IC まで 1.5km',
   isSpeedLimited: false,
   isBrakingHard: false,
   absActive: false,
   headlightsOn: false,
   passingFlashActive: false,
-  nextMilestoneName: '伊勢原JCT',
-  nextMilestoneType: 'jct',
-  nextMilestoneDistM: 860,
-  nextMilestoneFeature: '東名接続高架ジャンクション',
+  nextMilestoneName: '厚木南IC',
+  nextMilestoneType: 'ic',
+  nextMilestoneDistM: 1460,
+  nextMilestoneFeature: '厚木・平塚方面 4レーン料金所',
   inSaApron: false,
   inFreePlaza: false,
   activeFacilityKind: null,
@@ -141,7 +149,11 @@ export default function App() {
   const [livePreferGeo, setLivePreferGeo] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>(CameraMode.Chase);
   const [trafficDensity, setTrafficDensity] = useState<TrafficDensity>(TrafficDensity.Realistic);
+  const [gpuTier, setGpuTier] = useState<GpuTier>('integrated');
   const [qualityMode, setQualityMode] = useState<QualityMode>(QualityMode.Standard);
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() => ({
+    ...STANDARD_GRAPHICS_SETTINGS,
+  }));
   const [paint, setPaint] = useState<CarPaintId>(CarPaintId.ChampionshipWhite);
   const [muted, setMuted] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -190,6 +202,7 @@ export default function App() {
       return;
     }
 
+    setGpuTier(engine.getGpuTier());
     engine.setDeviceMode(recommendedDevice);
     engine.setAttractMode(true);
     engineRef.current = engine;
@@ -240,13 +253,57 @@ export default function App() {
     [],
   );
 
+  const handleSelectQuality = useCallback(
+    (mode: QualityMode) => {
+      setQualityMode(mode);
+      const next =
+        mode === QualityMode.Ultra
+          ? gpuTier === 'integrated'
+            ? IGPU_GRAPHICS_SETTINGS
+            : ULTRA_GRAPHICS_SETTINGS
+          : STANDARD_GRAPHICS_SETTINGS;
+      setGraphicsSettings({ ...next });
+      engineRef.current?.setQualityMode(mode);
+    },
+    [gpuTier],
+  );
+
+  const handleSelectGraphicsPreset = useCallback((preset: 'ultra' | 'igpu' | 'standard') => {
+    const next =
+      preset === 'ultra'
+        ? ULTRA_GRAPHICS_SETTINGS
+        : preset === 'igpu'
+          ? IGPU_GRAPHICS_SETTINGS
+          : STANDARD_GRAPHICS_SETTINGS;
+    setQualityMode(preset === 'standard' ? QualityMode.Standard : QualityMode.Ultra);
+    setGraphicsSettings({ ...next });
+    engineRef.current?.setGraphicsSettings(next);
+  }, []);
+
+  const handleToggleGraphicsFeature = useCallback((key: GraphicsFeatureKey) => {
+    setGraphicsSettings((prev) => {
+      const next: GraphicsSettings = { ...prev, [key]: !prev[key] };
+      const anyHeavyOn =
+        next.shadows ||
+        next.bloom ||
+        next.godRays ||
+        next.anamorphicFlare ||
+        next.roadPuddles ||
+        next.dynamicReflections ||
+        next.skyAndTerrainDetail ||
+        next.highResAA;
+      setQualityMode(anyHeavyOn ? QualityMode.Ultra : QualityMode.Standard);
+      engineRef.current?.setGraphicsSettings(next);
+      return next;
+    });
+  }, []);
+
   const handleStartFromTitle = useCallback(
     async (mode: DeviceMode, fullscreenUltra = false) => {
       handleChangeDeviceMode(mode);
       engineRef.current?.unlockAudio();
       if (fullscreenUltra) {
-        setQualityMode(QualityMode.Ultra);
-        engineRef.current?.setQualityMode(QualityMode.Ultra);
+        handleSelectQuality(QualityMode.Ultra);
         setCinemaHudHidden(true);
         await requestAppFullscreen(mode === 'mobile');
       } else {
@@ -258,7 +315,7 @@ export default function App() {
       engineRef.current?.setAttractMode(false);
       engineRef.current?.setRunning(true);
     },
-    [handleChangeDeviceMode],
+    [handleChangeDeviceMode, handleSelectQuality],
   );
 
   const handleOpenGarageFromTitle = useCallback(
@@ -295,20 +352,18 @@ export default function App() {
 
   const handleStartFullscreenUltra = useCallback(async () => {
     engineRef.current?.unlockAudio();
-    setQualityMode(QualityMode.Ultra);
-    engineRef.current?.setQualityMode(QualityMode.Ultra);
+    handleSelectQuality(QualityMode.Ultra);
     setCinemaHudHidden(true);
     setIsModalOpen(false);
     setHasStartedOnce(true);
     engineRef.current?.setAttractMode(false);
     engineRef.current?.setRunning(true);
     await requestAppFullscreen(deviceMode === 'mobile');
-  }, [deviceMode]);
+  }, [deviceMode, handleSelectQuality]);
 
   const handleToggleCinemaHud = useCallback(async () => {
     if (!cinemaHudHidden) {
-      setQualityMode(QualityMode.Ultra);
-      engineRef.current?.setQualityMode(QualityMode.Ultra);
+      handleSelectQuality(QualityMode.Ultra);
       setCinemaHudHidden(true);
       await requestAppFullscreen(deviceMode === 'mobile');
     } else {
@@ -317,7 +372,7 @@ export default function App() {
         await releaseAppFullscreen();
       }
     }
-  }, [cinemaHudHidden, deviceMode]);
+  }, [cinemaHudHidden, deviceMode, handleSelectQuality]);
 
   const handlePause = useCallback(() => {
     clearInputs();
@@ -409,11 +464,6 @@ export default function App() {
   const handleSelectTraffic = useCallback((density: TrafficDensity) => {
     setTrafficDensity(density);
     engineRef.current?.setTrafficDensity(density);
-  }, []);
-
-  const handleSelectQuality = useCallback((mode: QualityMode) => {
-    setQualityMode(mode);
-    engineRef.current?.setQualityMode(mode);
   }, []);
 
   const handleSelectPaint = useCallback((p: CarPaintId) => {
@@ -691,6 +741,8 @@ export default function App() {
           cameraMode={cameraMode}
           trafficDensity={trafficDensity}
           qualityMode={qualityMode}
+          gpuTier={gpuTier}
+          graphicsSettings={graphicsSettings}
           paint={paint}
           muted={muted}
           isFullscreen={isFullscreen}
@@ -705,6 +757,8 @@ export default function App() {
           onSelectCamera={handleSelectCamera}
           onSelectTraffic={handleSelectTraffic}
           onSelectQuality={handleSelectQuality}
+          onSelectGraphicsPreset={handleSelectGraphicsPreset}
+          onToggleGraphicsFeature={handleToggleGraphicsFeature}
           onSelectPaint={handleSelectPaint}
           onToggleMute={handleToggleMute}
           onPause={handlePause}
@@ -730,6 +784,8 @@ export default function App() {
         liveWeatherLoading={liveWeatherLoading}
         trafficDensity={trafficDensity}
         qualityMode={qualityMode}
+        gpuTier={gpuTier}
+        graphicsSettings={graphicsSettings}
         onChangeDeviceMode={handleChangeDeviceMode}
         onSelectVehicleType={handleSelectVehicleType}
         onSelectPaint={handleSelectPaint}
@@ -737,6 +793,8 @@ export default function App() {
         onSyncGeoWeather={handleSyncGeoWeather}
         onSelectTraffic={handleSelectTraffic}
         onSelectQuality={handleSelectQuality}
+        onSelectGraphicsPreset={handleSelectGraphicsPreset}
+        onToggleGraphicsFeature={handleToggleGraphicsFeature}
         onStartOrResume={handleStartOrResume}
         onStartFullscreenUltra={handleStartFullscreenUltra}
         onRestart={handleRestart}

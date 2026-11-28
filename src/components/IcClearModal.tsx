@@ -30,7 +30,7 @@ export const IcClearModal: React.FC<IcClearModalProps> = ({
             <div>
               <div className="text-[11px] sm:text-xs font-bold tracking-wider text-emerald-100 uppercase">
                 {isRouteCompleted
-                  ? 'E1A 新東名 · 全線 212km 完全走破'
+                  ? 'E1A 新東名 · 全線 253.2km 完全走破'
                   : isJctBranchDone
                     ? 'E1A 新東名 · 5.0km JCT連絡道 完全走破'
                     : isJct
@@ -39,7 +39,7 @@ export const IcClearModal: React.FC<IcClearModalProps> = ({
               </div>
               <h2 className="text-lg sm:text-2xl font-bold text-white mt-0.5">
                 {isRouteCompleted
-                  ? '浜松いなさJCT — 新東名 全線クリア！'
+                  ? '豊田東JCT — 新東名 全線クリア！'
                   : isJctBranchDone
                     ? `${summary.icName} 連絡道 — 5.0km クリア！`
                     : isJct
@@ -48,7 +48,7 @@ export const IcClearModal: React.FC<IcClearModalProps> = ({
               </h2>
               <p className="text-xs text-emerald-100/90 mt-0.5">
                 {isRouteCompleted
-                  ? '伊勢原JCT〜浜松いなさJCTの実距離 約212kmをループなしで完全走破しました（全線完走ボーナス +5,000pts）'
+                  ? '海老名南JCT(KP0.0)〜豊田東JCT(KP253.2)の全33施設・実距離253.2kmをループなしで完全走破しました（全線完走ボーナス +5,000pts）'
                   : isJctBranchDone
                     ? `${summary.branchName} 方面 5.0km 連絡高速道路を完走しました（JCT完全走破ボーナス +2,500pts）`
                     : isJct
@@ -93,8 +93,8 @@ export const IcClearModal: React.FC<IcClearModalProps> = ({
             <div className="text-xs sm:text-sm leading-relaxed text-slate-200">
               {isRouteCompleted ? (
                 <>
-                  <span className="font-bold text-amber-300">現実の新東名（E1A）212km 完走おめでとうございます：</span>
-                  伊勢原JCTから浜松いなさJCTまで実距離と同じ配置のSA・PA・IC・JCTを駆け抜けました！実際の高速道路では
+                  <span className="font-bold text-amber-300">現実の新東名（E1A）253.2km 完走おめでとうございます：</span>
+                  海老名南JCTから豊田東JCTまで実距離と同じ配置の全33施設（SA・PA・IC・JCT）を駆け抜けました！実際の高速道路では
                   <strong className="text-white">原則100km/h（御殿場JCT〜浜松いなさJCTの指定区間のみ120km/h）</strong>
                   と2時間ごとのSA/PA休憩を守って安全運転をお楽しみください。
                 </>

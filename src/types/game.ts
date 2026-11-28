@@ -42,6 +42,25 @@ export enum QualityMode {
   Standard = 'standard',
 }
 
+export type GpuTier = 'software' | 'integrated' | 'discrete';
+
+export interface GraphicsSettings {
+  highResAA: boolean;
+  shadows: boolean;
+  bloom: boolean;
+  godRays: boolean;
+  anamorphicFlare: boolean;
+  motionBlur: boolean;
+  raindropLens: boolean;
+  roadPuddles: boolean;
+  skyAndTerrainDetail: boolean;
+  dynamicReflections: boolean;
+  particlesAndWind: boolean;
+  headlightSpots: boolean;
+}
+
+export type GraphicsFeatureKey = keyof GraphicsSettings;
+
 export type DeviceMode = 'pc' | 'mobile';
 
 export type VehicleType = 'car' | 'bike' | 'ev';

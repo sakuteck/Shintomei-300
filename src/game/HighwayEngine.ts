@@ -9,6 +9,8 @@ import {
   CameraMode,
   CarPaintId,
   DeviceMode,
+  GpuTier,
+  GraphicsSettings,
   IcClearSummary,
   InputState,
   QualityMode,
@@ -23,13 +25,16 @@ import {
   CAR_PAINTS,
   EXPRESSWAY,
   HUMOROUS_SAFETY_TIPS,
+  IGPU_GRAPHICS_SETTINGS,
   JCT_BRANCH_LENGTH_M,
   LED_BOARD_MESSAGES,
   ROUTE_START_KM_POST,
   ROUTE_TOTAL_LENGTH_M,
   RouteMilestone,
+  STANDARD_GRAPHICS_SETTINGS,
   TRAFFIC_PRESETS,
   TRAFFIC_SPECS,
+  ULTRA_GRAPHICS_SETTINGS,
   VEHICLE_SPECS,
   WEATHER_CONFIG,
 } from './constants';
@@ -91,18 +96,57 @@ const AUTO_WEATHER_SEQUENCE: ActiveWeather[] = [
   ActiveWeather.Fog,
 ];
 
-function detectSoftwareGl(): boolean {
+interface GpuProfile {
+  gpuTier: GpuTier;
+  isSoftwareGl: boolean;
+  maxSamples: number;
+  maxTextureSize: number;
+  isHighTierGpu: boolean;
+}
+
+function detectGpuProfile(): GpuProfile {
   try {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
+    if (!gl) {
+      return {
+        gpuTier: 'software',
+        isSoftwareGl: true,
+        maxSamples: 0,
+        maxTextureSize: 2048,
+        isHighTierGpu: false,
+      };
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
+    const maxSamples = Number(gl.getParameter(gl.MAX_SAMPLES) || 4);
+    const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    const isDiscreteGpu =
+      !isSoftwareGl &&
+      /RTX|GTX|GeForce|Radeon (RX|Pro)|RX \d|Arc |Apple M\d+ (Pro|Max|Ultra)|Quadro|Tesla/i.test(gpu);
+    const gpuTier: GpuTier = isSoftwareGl ? 'software' : isDiscreteGpu ? 'discrete' : 'integrated';
+    return {
+      gpuTier,
+      isSoftwareGl,
+      maxSamples: isSoftwareGl
+        ? 0
+        : gpuTier === 'discrete'
+          ? Math.min(8, Math.max(2, maxSamples))
+          : Math.min(4, Math.max(2, maxSamples)),
+      maxTextureSize,
+      isHighTierGpu: gpuTier === 'discrete',
+    };
   } catch {
-    return true;
+    return {
+      gpuTier: 'software',
+      isSoftwareGl: true,
+      maxSamples: 0,
+      maxTextureSize: 2048,
+      isHighTierGpu: false,
+    };
   }
 }
 
@@ -114,7 +158,7 @@ function createDynamicEnvironmentRig(): {
   const envScene = new THREE.Scene();
 
   // Procedural sky-to-tunnel-to-wet-asphalt sphere for real-time clearcoat lacquer reflections
-  const envGeo = new THREE.SphereGeometry(50, 28, 18);
+  const envGeo = new THREE.SphereGeometry(50, 32, 20);
   const envMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     uniforms: {
@@ -126,6 +170,7 @@ function createDynamicEnvironmentRig(): {
       uTunnelBlend: { value: 0.0 },
       uRainAmount: { value: 0.0 },
       uScrollPhase: { value: 0.0 },
+      uGantryPhase: { value: 0.0 },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -143,33 +188,50 @@ function createDynamicEnvironmentRig(): {
       uniform float uTunnelBlend;
       uniform float uRainAmount;
       uniform float uScrollPhase;
+      uniform float uGantryPhase;
       varying vec3 vDir;
 
       void main() {
         vec3 dir = normalize(vDir);
         float y = dir.y;
-        vec3 groundCol = mix(vec3(0.08, 0.1, 0.13), vec3(0.16, 0.2, 0.26), uRainAmount * 0.65);
+        vec3 groundCol = mix(vec3(0.08, 0.1, 0.13), vec3(0.18, 0.22, 0.28), uRainAmount * 0.72);
 
         vec3 outdoorCol = y >= 0.0
           ? mix(uHorizonColor, uZenithColor, pow(y, 0.54))
-          : mix(uHorizonColor * (0.42 + uRainAmount * 0.22), groundCol, smoothstep(0.0, -0.35, y));
+          : mix(uHorizonColor * (0.44 + uRainAmount * 0.28), groundCol, smoothstep(0.0, -0.35, y));
 
         // Sun highlight disc & sky scatter
         float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        outdoorCol += uSunColor * (pow(sunDot, 26.0) * 1.45 + pow(sunDot, 6.0) * 0.25) * (1.0 - uRainAmount * 0.65);
+        outdoorCol += uSunColor * (pow(sunDot, 32.0) * 1.85 + pow(sunDot, 6.0) * 0.3) * (1.0 - uRainAmount * 0.65);
+
+        // Rolling overhead highway gantry & bridge silhouettes passing over clearcoat hood/tank
+        if (y > 0.05 && y < 0.78) {
+          float gantryWave = sin(dir.z * 2.2 + uGantryPhase * 6.28318);
+          float gantryBar = smoothstep(0.92, 0.99, gantryWave) * smoothstep(0.14, 0.55, y);
+          outdoorCol *= (1.0 - gantryBar * 0.62);
+        }
 
         // Rolling overhead highway streetlamp reflection streaks at Sunset/Night/Rain
         if (uLampIntensity > 0.02 && y > 0.04) {
           float lampWave = sin(dir.z * 8.5 + uScrollPhase * 6.28318);
-          float lampStreak = smoothstep(0.88, 0.99, lampWave) * smoothstep(0.08, 0.45, y) * smoothstep(0.88, 0.35, y);
+          float lampStreak = smoothstep(0.86, 0.99, lampWave) * smoothstep(0.07, 0.45, y) * smoothstep(0.88, 0.32, y);
           float centerMask = smoothstep(0.75, 0.05, abs(dir.x));
-          outdoorCol += vec3(1.0, 0.84, 0.58) * lampStreak * centerMask * uLampIntensity * 2.1;
+          outdoorCol += vec3(1.0, 0.85, 0.6) * lampStreak * centerMask * uLampIntensity * 2.55;
+        }
+
+        // Oncoming white headlights & ahead red taillight glints along horizon
+        if (abs(y) < 0.14) {
+          float trafficPulse = smoothstep(0.78, 0.98, sin(dir.z * 6.0 - uScrollPhase * 12.566));
+          float leftBeam = smoothstep(0.55, 0.15, dir.x + 0.35);
+          float rightTail = smoothstep(0.55, 0.15, 0.25 - dir.x);
+          outdoorCol += vec3(1.2, 1.3, 1.45) * trafficPulse * leftBeam * (0.25 + uLampIntensity * 0.65) * 0.35;
+          outdoorCol += vec3(1.4, 0.18, 0.14) * trafficPulse * rightTail * (0.25 + uLampIntensity * 0.65) * 0.28;
         }
 
         // Wet-road taillight/headlight reflection shimmer in lower hemisphere
-        if (uRainAmount > 0.1 && y < 0.0) {
-          float wetGlow = smoothstep(-0.32, -0.02, y);
-          outdoorCol += mix(uHorizonColor, vec3(0.95, 0.35, 0.25), 0.25) * wetGlow * uRainAmount * 0.45;
+        if (uRainAmount > 0.08 && y < 0.0) {
+          float wetGlow = smoothstep(-0.34, -0.02, y);
+          outdoorCol += mix(uHorizonColor, vec3(1.0, 0.38, 0.24), 0.3) * wetGlow * uRainAmount * 0.58;
         }
 
         // Warm sodium-lit tunnel ceiling light strips & concrete arch wall reflection
@@ -177,9 +239,9 @@ function createDynamicEnvironmentRig(): {
         float tunnelStripZ = smoothstep(0.45, 0.95, sin(dir.z * 11.0 + uScrollPhase * 9.0));
         float tunnelStripX = smoothstep(0.28, 0.08, abs(abs(dir.x) - 0.26));
         float tunnelCeiling = smoothstep(0.22, 0.65, y);
-        tunnelCol += vec3(1.65, 1.05, 0.42) * tunnelStripZ * tunnelStripX * tunnelCeiling;
+        tunnelCol += vec3(1.85, 1.15, 0.45) * tunnelStripZ * tunnelStripX * tunnelCeiling;
         if (y < 0.0) {
-          tunnelCol += vec3(0.26, 0.18, 0.1) * smoothstep(-0.4, 0.0, y);
+          tunnelCol += vec3(0.28, 0.19, 0.11) * smoothstep(-0.4, 0.0, y);
         }
 
         vec3 col = mix(outdoorCol, tunnelCol, clamp(uTunnelBlend, 0.0, 1.0));
@@ -191,12 +253,23 @@ function createDynamicEnvironmentRig(): {
   return { envScene, envMat, envGeo };
 }
 
-const HighSpeedRadialShader = {
+const UltraCinematicPostShader = {
   uniforms: {
     tDiffuse: { value: null },
     uSpeedNorm: { value: 0.0 },
     uUltraFx: { value: 1.0 },
+    uEnableMotionBlur: { value: 1.0 },
+    uEnableGodRays: { value: 1.0 },
+    uEnableFlare: { value: 1.0 },
+    uEnableRaindropLens: { value: 1.0 },
+    uSampleTier: { value: 1.0 },
     uTime: { value: 0.0 },
+    uSunScreenPos: { value: new THREE.Vector2(0.58, 0.62) },
+    uSunShaftStrength: { value: 0.0 },
+    uSunShaftColor: { value: new THREE.Color(0xffe1b0) },
+    uRainAmount: { value: 0.0 },
+    uTunnelBlend: { value: 0.0 },
+    uAspect: { value: 1.777 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -209,57 +282,164 @@ const HighSpeedRadialShader = {
     uniform sampler2D tDiffuse;
     uniform float uSpeedNorm;
     uniform float uUltraFx;
+    uniform float uEnableMotionBlur;
+    uniform float uEnableGodRays;
+    uniform float uEnableFlare;
+    uniform float uEnableRaindropLens;
+    uniform float uSampleTier;
     uniform float uTime;
+    uniform vec2 uSunScreenPos;
+    uniform float uSunShaftStrength;
+    uniform vec3 uSunShaftColor;
+    uniform float uRainAmount;
+    uniform float uTunnelBlend;
+    uniform float uAspect;
     varying vec2 vUv;
+
+    float postHash(vec2 p) {
+      p = fract(p * vec2(123.34, 345.45));
+      p += dot(p, p + 34.345);
+      return fract(p.x * p.y);
+    }
+
+    vec3 raindropNormalAndGlint(vec2 uv, float t, float edgeMask) {
+      vec2 aspectUv = vec2(uv.x * uAspect, uv.y);
+      vec2 grid = aspectUv * vec2(15.0, 9.5);
+      grid.y += t * 0.55;
+      vec2 id = floor(grid);
+      vec2 gv = fract(grid) - 0.5;
+      float n = postHash(id);
+      if (n < 0.52) return vec3(0.0);
+      float w = sin(t * 2.1 + n * 18.0) * 0.16;
+      vec2 dropPos = vec2(w, (fract(n * 37.0) - 0.5) * 0.45);
+      vec2 d = gv - dropPos;
+      float r = length(d * vec2(1.0, 1.25));
+      float radius = mix(0.11, 0.23, fract(n * 13.7));
+      float mask = smoothstep(radius, radius * 0.35, r) * edgeMask;
+      float glint = smoothstep(radius * 0.72, radius * 0.45, r) * smoothstep(radius * 0.18, radius * 0.48, r) * mask;
+      return vec3(-d.x * mask * 0.11, -d.y * mask * 0.11, glint);
+    }
 
     void main() {
       vec2 center = vec2(0.5, 0.48);
       vec2 dir = vUv - center;
       float dist = length(dir);
 
+      vec2 sampleBaseUv = vUv;
+      float dropGlint = 0.0;
+      float wetLens = uRainAmount * (1.0 - uTunnelBlend) * step(0.5, uEnableRaindropLens);
+      if (wetLens > 0.08) {
+        float outerLens = smoothstep(0.26, 0.72, dist);
+        vec3 drop = raindropNormalAndGlint(vUv, uTime, outerLens);
+        sampleBaseUv = clamp(vUv + drop.xy * wetLens, 0.001, 0.999);
+        dropGlint = drop.z * wetLens;
+      }
+
       // Keep wide central focal zone 100% sharp so signs & ahead cars stay crisp at 300km/h
       float edgeMask = smoothstep(0.32, 0.78, dist);
-      float blurAmt = uSpeedNorm * edgeMask * (uUltraFx > 0.5 ? 0.0155 : 0.011);
+      float blurAmt = uSpeedNorm * edgeMask * (uUltraFx > 0.5 ? 0.017 : 0.011);
 
-      vec3 col = texture2D(tDiffuse, vUv).rgb;
-      if (blurAmt > 0.0004) {
+      vec3 col = texture2D(tDiffuse, sampleBaseUv).rgb;
+      if (uEnableMotionBlur > 0.5 && blurAmt > 0.0004) {
         vec3 acc = col;
-        for (int i = 1; i <= 8; i++) {
-          float fi = float(i) / 8.0;
-          vec2 sampleUv = vUv - dir * (blurAmt * fi);
-          acc += texture2D(tDiffuse, clamp(sampleUv, 0.001, 0.999)).rgb;
+        if (uSampleTier > 0.5) {
+          for (int i = 1; i <= 10; i++) {
+            float fi = float(i) / 10.0;
+            vec2 sampleUv = sampleBaseUv - dir * (blurAmt * fi);
+            acc += texture2D(tDiffuse, clamp(sampleUv, 0.001, 0.999)).rgb;
+          }
+          col = acc / 11.0;
+        } else {
+          for (int i = 1; i <= 6; i++) {
+            float fi = float(i) / 6.0;
+            vec2 sampleUv = sampleBaseUv - dir * (blurAmt * fi);
+            acc += texture2D(tDiffuse, clamp(sampleUv, 0.001, 0.999)).rgb;
+          }
+          col = acc / 7.0;
         }
-        col = acc / 9.0;
 
-        // Subtle high-speed chromatic dispersion at outer periphery
-        float ca = uSpeedNorm * edgeMask * (uUltraFx > 0.5 ? 0.003 : 0.0022);
-        float r = texture2D(tDiffuse, clamp(vUv + dir * ca, 0.001, 0.999)).r;
-        float b = texture2D(tDiffuse, clamp(vUv - dir * ca, 0.001, 0.999)).b;
-        col.r = mix(col.r, r, 0.65);
-        col.b = mix(col.b, b, 0.65);
+        // High-speed optical chromatic dispersion at outer periphery
+        float ca = uSpeedNorm * edgeMask * (uUltraFx > 0.5 ? 0.0034 : 0.0022);
+        float r = texture2D(tDiffuse, clamp(sampleBaseUv + dir * ca, 0.001, 0.999)).r;
+        float b = texture2D(tDiffuse, clamp(sampleBaseUv - dir * ca, 0.001, 0.999)).b;
+        col.r = mix(col.r, r, 0.7);
+        col.b = mix(col.b, b, 0.7);
       }
 
       if (uUltraFx > 0.5) {
-        // Subtle horizontal anamorphic flare bleed from bright headlights / taillights / sun glints
-        vec3 glint = vec3(0.0);
-        for (int s = -2; s <= 2; s++) {
-          if (s == 0) continue;
-          vec2 gUv = clamp(vUv + vec2(float(s) * 0.0075, 0.0), 0.001, 0.999);
-          vec3 sc = texture2D(tDiffuse, gUv).rgb;
-          float lum = dot(sc, vec3(0.2126, 0.7152, 0.0722));
-          glint += max(sc - vec3(0.92), vec3(0.0)) * smoothstep(0.92, 1.35, lum);
+        // 1. Screen-Space Volumetric Sun Shafts (GPU Crepuscular God-Rays, adaptive taps for iGPU/Discrete)
+        if (uEnableGodRays > 0.5 && uSunShaftStrength > 0.01) {
+          if (uSampleTier > 0.5) {
+            vec2 deltaUv = (sampleBaseUv - uSunScreenPos) * (0.78 / 14.0);
+            vec2 rayUv = sampleBaseUv;
+            float illuminationDecay = 1.0;
+            float shaftAcc = 0.0;
+            for (int i = 0; i < 14; i++) {
+              rayUv -= deltaUv;
+              vec3 sc = texture2D(tDiffuse, clamp(rayUv, 0.002, 0.998)).rgb;
+              float lum = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+              float skyExtract = smoothstep(0.76, 1.38, lum);
+              shaftAcc += skyExtract * illuminationDecay * 0.075;
+              illuminationDecay *= 0.93;
+            }
+            col += uSunShaftColor * shaftAcc * uSunShaftStrength;
+          } else {
+            vec2 deltaUv = (sampleBaseUv - uSunScreenPos) * (0.78 / 7.0);
+            vec2 rayUv = sampleBaseUv;
+            float illuminationDecay = 1.0;
+            float shaftAcc = 0.0;
+            for (int i = 0; i < 7; i++) {
+              rayUv -= deltaUv;
+              vec3 sc = texture2D(tDiffuse, clamp(rayUv, 0.002, 0.998)).rgb;
+              float lum = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+              float skyExtract = smoothstep(0.76, 1.38, lum);
+              shaftAcc += skyExtract * illuminationDecay * 0.145;
+              illuminationDecay *= 0.87;
+            }
+            col += uSunShaftColor * shaftAcc * uSunShaftStrength;
+          }
         }
-        col += glint * 0.11;
 
-        // Crisp cinematic micro-contrast & subtle vibrance boost
+        // 2. Horizontal Anamorphic Cinema Lens Flare on HDR headlights/taillights/sun glints
+        if (uEnableFlare > 0.5) {
+          vec3 glint = vec3(0.0);
+          if (uSampleTier > 0.5) {
+            for (int s = -4; s <= 4; s++) {
+              if (s == 0) continue;
+              float w = 1.0 - abs(float(s)) * 0.16;
+              vec2 gUv = clamp(sampleBaseUv + vec2(float(s) * 0.0062, 0.0), 0.001, 0.999);
+              vec3 sc = texture2D(tDiffuse, gUv).rgb;
+              float lum = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+              glint += max(sc - vec3(0.95), vec3(0.0)) * smoothstep(0.95, 1.48, lum) * w;
+            }
+            col += glint * 0.075;
+          } else {
+            for (int s = -2; s <= 2; s++) {
+              if (s == 0) continue;
+              float w = 1.0 - abs(float(s)) * 0.25;
+              vec2 gUv = clamp(sampleBaseUv + vec2(float(s) * 0.011, 0.0), 0.001, 0.999);
+              vec3 sc = texture2D(tDiffuse, gUv).rgb;
+              float lum = dot(sc, vec3(0.2126, 0.7152, 0.0722));
+              glint += max(sc - vec3(0.95), vec3(0.0)) * smoothstep(0.95, 1.48, lum) * w;
+            }
+            col += glint * 0.135;
+          }
+        }
+
+        // 3. Raindrop specular edge glints
+        if (dropGlint > 0.001) {
+          col += vec3(0.85, 0.92, 1.0) * dropGlint * 0.42;
+        }
+
+        // 4. Crisp cinematic micro-contrast & vibrance polish
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        vec3 satCol = mix(vec3(luma), col, 1.07);
-        col = mix(col, satCol, 0.85);
+        vec3 satCol = mix(vec3(luma), col, 1.09);
+        col = mix(col, satCol, 0.88);
       }
 
       // Subtle cinematic vignette (slightly stronger at extreme 300km/h speed)
       float vig = smoothstep(0.96, 0.36, dist);
-      col *= mix(1.0, 0.85 - uSpeedNorm * 0.09, 1.0 - vig);
+      col *= mix(1.0, 0.84 - uSpeedNorm * 0.1, 1.0 - vig);
 
       gl_FragColor = vec4(col, 1.0);
     }
@@ -268,6 +448,7 @@ const HighSpeedRadialShader = {
 
 export class HighwayEngine {
   private container: HTMLElement;
+  private gpuProfile: GpuProfile;
   private isSoftwareGl: boolean;
   private renderer: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
@@ -287,6 +468,7 @@ export class HighwayEngine {
   private envRebuildTimer = 0;
 
   private sunLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight | null = null;
   private hemiLight: THREE.HemisphereLight;
   private fog: THREE.FogExp2;
   private headSpotLeft: THREE.SpotLight | null = null;
@@ -311,6 +493,7 @@ export class HighwayEngine {
 
   // Quality, Device & Weather State
   private qualityMode: QualityMode = QualityMode.Standard;
+  private graphicsSettings: GraphicsSettings = { ...STANDARD_GRAPHICS_SETTINGS };
   private deviceMode: DeviceMode = 'pc';
   private analogSteer: number | null = null;
   private shiftFlameTimer = 0;
@@ -385,6 +568,7 @@ export class HighwayEngine {
   private hit300Triggered = false;
   private cameraShake = 0;
   private lastAnnouncedMilestoneId = '';
+  private lastZoneAnnounced: 'none' | 'kanagawa-unopened' | 'gotenba-120' | 'aichi-100' = 'none';
   private saRestAwardedId = '';
   private wasInSaApron = false;
   private icClearTriggeredForS = -9999;
@@ -434,6 +618,8 @@ export class HighwayEngine {
   private readonly _targetHemiGround = new THREE.Color();
   private readonly _desiredCamPos = new THREE.Vector3();
   private readonly _desiredCamLook = new THREE.Vector3();
+  private readonly _sunWorldPos = new THREE.Vector3();
+  private readonly _sunDirVec = new THREE.Vector3();
 
   constructor(
     container: HTMLElement,
@@ -450,7 +636,8 @@ export class HighwayEngine {
     this.onIcExitClear = callbacks.onIcExitClear;
     this.onContextLost = callbacks.onContextLost;
 
-    this.isSoftwareGl = detectSoftwareGl();
+    this.gpuProfile = detectGpuProfile();
+    this.isSoftwareGl = this.gpuProfile.isSoftwareGl;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -499,18 +686,25 @@ export class HighwayEngine {
     const shadowSize = this.isSoftwareGl ? 512 : 1024;
     this.sunLight.shadow.mapSize.width = shadowSize;
     this.sunLight.shadow.mapSize.height = shadowSize;
-    this.sunLight.shadow.radius = 2.4;
+    this.sunLight.shadow.radius = 2.2;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 170;
-    const d = 46;
+    this.sunLight.shadow.camera.far = 210;
+    const d = 58;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.018;
+    this.sunLight.shadow.bias = -0.00032;
+    this.sunLight.shadow.normalBias = 0.016;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    if (!this.isSoftwareGl) {
+      this.rimLight = new THREE.DirectionalLight(0x9bc8ff, 0);
+      this.rimLight.castShadow = false;
+      this.scene.add(this.rimLight);
+      this.scene.add(this.rimLight.target);
+    }
 
     // Procedural Textures, Scenery, Car/Bike/EV Rigs, Traffic, Audio
     this.textures = createProceduralTexturePack(this.renderer);
@@ -569,7 +763,7 @@ export class HighwayEngine {
       Math.max(1, Math.floor(h * pixelRatio)),
       {
         type: THREE.HalfFloatType,
-        samples: 4,
+        samples: this.gpuProfile.maxSamples,
       },
     );
     this.composer = new EffectComposer(this.renderer, this.composerTarget);
@@ -579,13 +773,13 @@ export class HighwayEngine {
     const renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(renderPass);
 
-    // Calibrated bloom threshold (1.42) makes sun glints, chrome, headlights, taillights, and LEDs pop crisply
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.25, 0.36, 1.42);
+    // Calibrated HDR bloom (threshold 1.12) illuminates headlights, taillights, LEDs, and sun glints crisply
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.48, 1.12);
     this.bloomPass.enabled = false;
     this.composer.addPass(this.bloomPass);
 
-    // Dynamic High-Speed Radial Motion Blur & Vignette Pass
-    this.speedFxPass = new ShaderPass(HighSpeedRadialShader);
+    // GPU-Exclusive Screen-Space Volumetric Sun Shafts, Raindrop Lens Refraction, Anamorphic Glare & Speed Blur
+    this.speedFxPass = new ShaderPass(UltraCinematicPostShader);
     this.composer.addPass(this.speedFxPass);
 
     const outputPass = new OutputPass();
@@ -709,7 +903,6 @@ export class HighwayEngine {
       if (idx < preset.sameDirCount) {
         const spec = TRAFFIC_SPECS[v.archetype];
         const lane = spec.preferredLanes[idx % spec.preferredLanes.length];
-        const cruiseKmh = THREE.MathUtils.lerp(spec.minSpeedKmh, spec.maxSpeedKmh, Math.random());
         let candidateS = baseS + 85 + idx * (560 / preset.sameDirCount) + (Math.random() - 0.5) * 14;
         for (let attempt = 0; attempt < 8; attempt++) {
           const conflict = this.sameDirPool.some(
@@ -722,6 +915,7 @@ export class HighwayEngine {
           if (!conflict) break;
           candidateS += 56;
         }
+        const cruiseKmh = this.sampleTrafficCruiseKmh(v.archetype, candidateS);
         v.active = true;
         v.currentLane = lane;
         v.targetLane = lane;
@@ -809,40 +1003,90 @@ export class HighwayEngine {
   public setDeviceMode(mode: DeviceMode): void {
     this.deviceMode = mode;
     if (mode === 'pc') this.analogSteer = null;
-    this.setQualityMode(this.qualityMode);
+    this.applyGraphicsSettings(this.graphicsSettings);
   }
 
   public setAnalogSteer(steer: number | null): void {
     this.analogSteer = steer === null ? null : THREE.MathUtils.clamp(steer, -1, 1);
   }
 
+  public getGpuTier(): GpuTier {
+    return this.gpuProfile.gpuTier;
+  }
+
+  public getGraphicsSettings(): GraphicsSettings {
+    return { ...this.graphicsSettings };
+  }
+
+  private needsPostComposer(fx: GraphicsSettings = this.graphicsSettings): boolean {
+    return (
+      !this.isSoftwareGl &&
+      (fx.bloom || fx.godRays || fx.anamorphicFlare || fx.motionBlur || fx.raindropLens)
+    );
+  }
+
   public setQualityMode(mode: QualityMode): void {
     this.qualityMode = mode;
+    const next =
+      mode === QualityMode.Ultra
+        ? this.gpuProfile.gpuTier === 'integrated'
+          ? { ...IGPU_GRAPHICS_SETTINGS }
+          : { ...ULTRA_GRAPHICS_SETTINGS }
+        : { ...STANDARD_GRAPHICS_SETTINGS };
+    this.graphicsSettings = next;
+    this.applyGraphicsSettings(next);
+  }
+
+  public setGraphicsSettings(next: GraphicsSettings): void {
+    this.graphicsSettings = { ...next };
+    const anyHeavyOn =
+      next.shadows ||
+      next.bloom ||
+      next.godRays ||
+      next.anamorphicFlare ||
+      next.roadPuddles ||
+      next.dynamicReflections ||
+      next.skyAndTerrainDetail ||
+      next.highResAA;
+    this.qualityMode = anyHeavyOn ? QualityMode.Ultra : QualityMode.Standard;
+    this.applyGraphicsSettings(this.graphicsSettings);
+  }
+
+  private applyGraphicsSettings(fx: GraphicsSettings): void {
     if (!this.isSoftwareGl) {
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
-      const maxDpr = this.deviceMode === 'mobile' ? 2.0 : 2.5;
-      const targetRatio =
-        mode === QualityMode.Ultra
-          ? Math.min(window.devicePixelRatio, maxDpr)
-          : Math.min(window.devicePixelRatio, 1.0);
+      const maxDpr =
+        this.deviceMode === 'mobile'
+          ? 1.75
+          : this.gpuProfile.gpuTier === 'discrete'
+            ? 2.5
+            : 1.5;
+      const targetRatio = fx.highResAA
+        ? Math.min(window.devicePixelRatio, maxDpr)
+        : Math.min(window.devicePixelRatio, 1.0);
       this.renderer.setPixelRatio(targetRatio);
 
       const prevShadows = this.renderer.shadowMap.enabled;
-      const nextShadows = mode === QualityMode.Ultra;
+      const nextShadows = fx.shadows;
       this.renderer.shadowMap.enabled = nextShadows;
       this.sunLight.castShadow = nextShadows;
-      const targetShadowSize = mode === QualityMode.Ultra ? 4096 : 1024;
+      const targetShadowSize = nextShadows
+        ? Math.min(
+            this.gpuProfile.maxTextureSize,
+            this.gpuProfile.gpuTier === 'discrete' ? 4096 : 2048,
+          )
+        : 1024;
       if (this.sunLight.shadow.mapSize.width !== targetShadowSize) {
         this.sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
       }
 
-      if (mode === QualityMode.Ultra) {
-        if (!this.composer) {
-          this.initComposer(w, h);
-        }
+      if (this.needsPostComposer(fx) && !this.composer) {
+        this.initComposer(w, h);
+      }
+      if (fx.dynamicReflections) {
         this.envRebuildTimer = 999;
       }
 
@@ -937,6 +1181,7 @@ export class HighwayEngine {
     this.score = 0;
     this.hit300Triggered = false;
     this.lastAnnouncedMilestoneId = '';
+    this.lastZoneAnnounced = 'none';
     this.saRestAwardedId = '';
     this.wasInSaApron = false;
     this.icClearTriggeredForS = -9999;
@@ -944,8 +1189,8 @@ export class HighwayEngine {
     this.camInitialized = false;
     this.resetTrafficPositions(this.attractMode ? this.attractS : this.playerS);
     this.pushSafetyBanner({
-      title: '【走行スタート】新東名 制限速度300km/h 特例区間',
-      body: '他車は現実基準（乗用車100〜120km/h・大型貨物90km/h）で走行中！SA/PA構内自由走行・5km JCT連絡道・各IC出口クリアに挑戦できます！',
+      title: '【走行スタート】海老名南JCT(KP0.0) 〜 豊田東JCT(KP253.2)',
+      body: '全33施設を実距離で再現！GTカー・EV・バイクそれぞれの加速特性とSA/PA構内自由走行・5km JCT連絡道を楽しめます。',
       tone: 'info',
     });
   }
@@ -1158,13 +1403,13 @@ export class HighwayEngine {
           : 0.0;
     const fujiOpacity = baseFuji * (1 - this.curTunnelBlend * 0.9);
 
-    const isUltra = this.qualityMode === QualityMode.Ultra;
+    const fx = this.graphicsSettings;
     this.world.update(
       worldCenterS,
       this.attractMode && !this.running ? 0 : this.playerLaneOffset,
       worldSpeedMs,
       !this.running && !this.attractMode ? 0 : frameDt,
-      isUltra,
+      fx,
       {
         rainAmount: this.curRainAmount,
         lampIntensity: this.curLampIntensity,
@@ -1182,10 +1427,11 @@ export class HighwayEngine {
       LED_BOARD_MESSAGES,
     );
 
-    // Ultra-HD Dynamic Real-Time PMREM Environment Reflection Re-bake
-    if (isUltra && !this.isSoftwareGl) {
+    // Dynamic Real-Time PMREM Environment Reflection Re-bake (faster cadence on discrete GPU, smooth on iGPU)
+    if (fx.dynamicReflections && !this.isSoftwareGl) {
       this.envRebuildTimer += frameDt;
-      if (this.envRebuildTimer >= 0.28) {
+      const rebuildInterval = this.gpuProfile.gpuTier === 'discrete' ? 0.055 : 0.14;
+      if (this.envRebuildTimer >= rebuildInterval) {
         this.envRebuildTimer = 0;
         this.dynamicEnvMat.uniforms.uZenithColor.value.copy(this.curSkyZenith);
         this.dynamicEnvMat.uniforms.uHorizonColor.value.copy(this.curSkyHorizon);
@@ -1195,26 +1441,61 @@ export class HighwayEngine {
         this.dynamicEnvMat.uniforms.uTunnelBlend.value = this.curTunnelBlend;
         this.dynamicEnvMat.uniforms.uRainAmount.value = this.curRainAmount;
         this.dynamicEnvMat.uniforms.uScrollPhase.value = (worldCenterS / 40) % 1;
+        this.dynamicEnvMat.uniforms.uGantryPhase.value = (worldCenterS / 220) % 1;
 
-        const nextEnv = this.pmremGenerator.fromScene(this.dynamicEnvScene, 0.025);
+        const nextEnv = this.pmremGenerator.fromScene(this.dynamicEnvScene, 0.022);
         this.scene.environment = nextEnv.texture;
         this.envRenderTarget.dispose();
         this.envRenderTarget = nextEnv;
       }
     }
 
-    if (this.composer && !this.isSoftwareGl && isUltra) {
+    if (this.composer && this.needsPostComposer(fx)) {
       if (this.bloomPass) {
-        const ultraBloom = Math.max(0.11, this.curBloomStrength);
-        this.bloomPass.enabled = ultraBloom > 0.02;
+        const ultraBloom = Math.max(0.14, this.curBloomStrength * 1.15);
+        this.bloomPass.enabled = fx.bloom && ultraBloom > 0.02;
         this.bloomPass.strength = ultraBloom;
       }
       if (this.speedFxPass) {
         const speedKmh = Math.abs(this.playerSpeedMs) * 3.6;
         const speedNorm = this.running ? THREE.MathUtils.clamp((speedKmh - 140) / 160, 0, 1) : 0;
+        const hasAnyShaderPass =
+          fx.godRays || fx.anamorphicFlare || fx.motionBlur || fx.raindropLens;
         this.speedFxPass.uniforms.uSpeedNorm.value = speedNorm;
-        this.speedFxPass.uniforms.uUltraFx.value = 1.0;
+        this.speedFxPass.uniforms.uUltraFx.value = hasAnyShaderPass ? 1.0 : 0.0;
+        this.speedFxPass.uniforms.uEnableMotionBlur.value = fx.motionBlur ? 1.0 : 0.0;
+        this.speedFxPass.uniforms.uEnableGodRays.value = fx.godRays ? 1.0 : 0.0;
+        this.speedFxPass.uniforms.uEnableFlare.value = fx.anamorphicFlare ? 1.0 : 0.0;
+        this.speedFxPass.uniforms.uEnableRaindropLens.value = fx.raindropLens ? 1.0 : 0.0;
+        this.speedFxPass.uniforms.uSampleTier.value =
+          this.gpuProfile.gpuTier === 'discrete' ? 1.0 : 0.0;
         this.speedFxPass.uniforms.uTime.value = now * 0.001;
+        this.speedFxPass.uniforms.uRainAmount.value = this.curRainAmount;
+        this.speedFxPass.uniforms.uTunnelBlend.value = this.curTunnelBlend;
+        this.speedFxPass.uniforms.uAspect.value = this.camera.aspect || 16 / 9;
+
+        if (fx.godRays) {
+          // Project 3D sun position into screen UV space for GPU Screen-Space Volumetric Sun Shafts
+          this._sunDirVec.set(0.22, this.curSunElevation, -0.88).normalize();
+          this._sunWorldPos.copy(this._sunDirVec).multiplyScalar(600).add(this.camera.position);
+          this._sunWorldPos.project(this.camera);
+          const sunSx = this._sunWorldPos.x * 0.5 + 0.5;
+          const sunSy = this._sunWorldPos.y * 0.5 + 0.5;
+          const sunInFront = this._sunWorldPos.z < 1.0 ? 1.0 : 0.0;
+          const edgeFade = Math.max(0, 1 - Math.hypot(sunSx - 0.5, sunSy - 0.5) * 0.78);
+          const weatherShaft =
+            (1 - this.curTunnelBlend) *
+            (1 - this.curRainAmount * 0.85) *
+            (1 - this.curStarIntensity * 0.95) *
+            THREE.MathUtils.clamp(this.curSunElevation * 4.5, 0.15, 1.0);
+          const sunsetBoost = this.activeWeather === ActiveWeather.Sunset ? 1.35 : 0.62;
+          this.speedFxPass.uniforms.uSunScreenPos.value.set(sunSx, sunSy);
+          this.speedFxPass.uniforms.uSunShaftStrength.value =
+            sunInFront * edgeFade * weatherShaft * sunsetBoost;
+          this.speedFxPass.uniforms.uSunShaftColor.value.copy(this.curSunColor);
+        } else {
+          this.speedFxPass.uniforms.uSunShaftStrength.value = 0;
+        }
       }
       this.composer.render();
     } else {
@@ -1287,14 +1568,41 @@ export class HighwayEngine {
     this.hemiLight.intensity = this.curHemiIntensity * (1 - this.curTunnelBlend * 0.35);
     this.renderer.toneMappingExposure = this.curExposure;
 
+    const alignSun = !this.isSoftwareGl && (this.graphicsSettings.shadows || this.graphicsSettings.godRays);
+    const useDynamicLights = !this.isSoftwareGl && this.graphicsSettings.headlightSpots;
     const sunRefS = this.attractMode && !this.running ? this.attractS : this.playerS;
     const sunRefLane = this.attractMode && !this.running ? 0 : this.playerLaneOffset;
     const px = roadCenterX(sunRefS) + sunRefLane;
     const py = getSurfaceElevationAt(sunRefS, sunRefLane);
     const pz = -sunRefS;
-    this.sunLight.position.set(px + 28, py + 44, pz - 18);
-    this.sunLight.target.position.set(px, py, pz - 10);
-    this.sunLight.target.updateMatrixWorld();
+    if (alignSun) {
+      // Align directional shadows dynamically with actual sun elevation & azimuth!
+      this._sunDirVec.set(0.22, Math.max(0.16, this.curSunElevation), -0.88).normalize();
+      const targetZ = pz - 26;
+      this.sunLight.position.set(
+        px + this._sunDirVec.x * 78,
+        py + this._sunDirVec.y * 78,
+        targetZ + this._sunDirVec.z * 78,
+      );
+      this.sunLight.target.position.set(px, py, targetZ);
+      this.sunLight.target.updateMatrixWorld();
+    } else {
+      this.sunLight.position.set(px + 28, py + 44, pz - 18);
+      this.sunLight.target.position.set(px, py, pz - 10);
+      this.sunLight.target.updateMatrixWorld();
+    }
+
+    if (this.rimLight) {
+      if (useDynamicLights) {
+        this.rimLight.intensity = (0.48 + this.curRainAmount * 0.25) * (1 - this.curTunnelBlend * 0.65);
+        this.rimLight.color.copy(this.curSkyHorizon).lerp(this.curSunColor, 0.35);
+        this.rimLight.position.set(px - 24, py + 14, pz + 28);
+        this.rimLight.target.position.set(px, py, pz);
+        this.rimLight.target.updateMatrixWorld();
+      } else {
+        this.rimLight.intensity = 0;
+      }
+    }
 
     if (this.hornCooldown > 0) this.hornCooldown -= dt;
     if (this.input.hornOrFlash && this.hornCooldown <= 0 && this.running) {
@@ -1313,9 +1621,8 @@ export class HighwayEngine {
     (this.playerCar.headLightBeamLeft.material as THREE.MeshBasicMaterial).opacity = beamOpacity;
     this.playerCar.headLightEmissiveMat.emissiveIntensity = this.input.hornOrFlash ? 4.2 : lightsOn ? 2.6 : 0.6;
 
-    const isUltra = !this.isSoftwareGl && this.qualityMode === QualityMode.Ultra;
     if (this.headSpotLeft && this.headSpotRight) {
-      const spotIntensity = isUltra
+      const spotIntensity = useDynamicLights
         ? this.input.hornOrFlash
           ? 95
           : lightsOn
@@ -1486,8 +1793,6 @@ export class HighwayEngine {
       }
 
       if (spec.IS_DIRECT_DRIVE) {
-        // EV Hypercar: 1-speed direct drive with instant peak torque off the line (0-120 km/h),
-        // zero gearshift interruption, constant-power tapering at high speeds, and strong regen braking.
         this.playerGear = 1;
         this.shiftCutTimer = 0;
         const targetRpm = THREE.MathUtils.clamp(
@@ -1497,7 +1802,7 @@ export class HighwayEngine {
         );
         this.playerRpm = THREE.MathUtils.damp(this.playerRpm, targetRpm, 18, dt);
 
-        const evPowerW = 205000; // ~278 PS sustained electric power above base speed (20 m/s = 72 km/h)
+        const evPowerW = 205000;
         const baseForce = speedMs > 20 ? Math.min(spec.MAX_ENGINE_FORCE_N, evPowerW / speedMs) : spec.MAX_ENGINE_FORCE_N;
         driveForce = effectiveThrottle * baseForce * (slipstream ? 1.1 : 1.0);
 
@@ -1505,7 +1810,6 @@ export class HighwayEngine {
           regenOrEngineBrakeForce = spec.MASS_KG * (0.55 + 0.4 * Math.min(1, speedMs / 30));
         }
       } else {
-        // ICE Sports Car / Superbike: multi-gear transmission, distinct RPM torque band, brief shift-cut on car upshifts
         const wheelAngular = speedMs / spec.WHEEL_RADIUS_M;
         const ratio = spec.GEAR_RATIOS[this.playerGear - 1] * spec.FINAL_DRIVE;
         let targetRpm = (wheelAngular * ratio * 60) / (2 * Math.PI);
@@ -1521,7 +1825,7 @@ export class HighwayEngine {
           if (!isBike) {
             this.shiftCutTimer = 0.085;
           }
-          if (this.qualityMode === QualityMode.Ultra) {
+          if (this.graphicsSettings.particlesAndWind || this.graphicsSettings.headlightSpots) {
             this.shiftFlameTimer = 0.16;
           }
         }
@@ -1714,7 +2018,6 @@ export class HighwayEngine {
       const effectiveWheelbase = isBike ? Math.max(2.15, spec.WHEELBASE_M) : spec.WHEELBASE_M;
       const yawRate = steerAngleRad * (this.playerSpeedMs / effectiveWheelbase) * 1.15;
       this.plazaHeading += yawRate * dt;
-      // Keep heading normalized to [-PI, PI]
       if (this.plazaHeading > Math.PI) this.plazaHeading -= Math.PI * 2;
       if (this.plazaHeading < -Math.PI) this.plazaHeading += Math.PI * 2;
 
@@ -1754,7 +2057,6 @@ export class HighwayEngine {
             this.playerSpeedMs *= 0.6;
           }
         } else if (prof.ds > (isSa ? 76 : 56) && dS > 0) {
-          // Exiting plaza forward onto the dedicated exit S-curve & acceleration lane
           this.inFreePlaza = false;
           this.playerRelYaw = THREE.MathUtils.clamp(this.plazaHeading, -0.55, 0.55);
           this.playerLatVel = -Math.sin(this.playerRelYaw) * this.playerSpeedMs;
@@ -1778,7 +2080,7 @@ export class HighwayEngine {
       const dx1 = roadCenterDX(this.playerS);
       const dx2 = roadCenterDX(this.playerS + dsStep);
       const curvature = (dx2 - dx1) / dsStep;
-      const centrifugalPush = curvature * this.playerSpeedMs * absSpeedMs * (isBike ? 0.34 : 0.52);
+      const centrifugalPush = curvature * this.playerSpeedMs * absSpeedMs * (isBike ? 0.25 : 0.35);
 
       const latGripLambda =
         absSpeedMs < 0.25
@@ -1790,7 +2092,7 @@ export class HighwayEngine {
             : 4.6 * roadFriction * combinedGrip;
       this.playerLatVel = THREE.MathUtils.damp(
         this.playerLatVel,
-        desiredLatVel - centrifugalPush * 0.25,
+        desiredLatVel - centrifugalPush * 0.2,
         latGripLambda,
         dt,
       );
@@ -1846,6 +2148,30 @@ export class HighwayEngine {
           });
         }
       } else {
+        // Announce real Shin-Tomei speed-zone & construction-section transitions
+        if (this.playerS >= 21000 && this.playerS < 46200 && this.lastZoneAnnounced === 'none') {
+          this.lastZoneAnnounced = 'kanagawa-unopened';
+          this.pushSafetyBanner({
+            title: '【新秦野IC〜新御殿場IC 事業中区間へ】',
+            body: '現実では開通予定の山北スマートIC・小山PA（仮称）区間をゲーム先行開通で連続走行中！',
+            tone: 'info',
+          });
+        } else if (this.playerS >= 53300 && this.playerS < 198000 && this.lastZoneAnnounced !== 'gotenba-120') {
+          this.lastZoneAnnounced = 'gotenba-120';
+          this.pushSafetyBanner({
+            title: '【御殿場JCT(KP53.3) 通過 → 現実120km/h指定区間】',
+            body: 'ここから浜松いなさJCT(KP198.0)までの約145kmは現実の新東名でも最高120km/h指定区間です！',
+            tone: 'info',
+          });
+        } else if (this.playerS >= 198000 && this.lastZoneAnnounced !== 'aichi-100') {
+          this.lastZoneAnnounced = 'aichi-100';
+          this.pushSafetyBanner({
+            title: '【愛知県区間進入(KP198.0〜)】終点・豊田東JCTへ',
+            body: '120km/h指定区間を抜けて愛知県区間（原則100km/h）へ！新城IC・岡崎SAを経てKP253.2豊田東JCTへ向かいます。',
+            tone: 'info',
+          });
+        }
+
         const offBounds = getOffMainlineBounds(this.playerS, this.playerLaneOffset);
         const {
           leftBound: rawLeftBound,
@@ -1985,8 +2311,8 @@ export class HighwayEngine {
           this.running = false;
           this.onIcExitClear?.({
             kind: 'jct',
-            icName: '浜松いなさJCT（新東名 全線走破）',
-            branchName: '伊勢原JCT〜浜松いなさJCT 実距離212km完走',
+            icName: '豊田東JCT（新東名 全線走破）',
+            branchName: '海老名南JCT(KP0.0)〜豊田東JCT(KP253.2) 全33施設・253.2km完走',
             distanceKm: this.distanceM / 1000,
             maxSpeedKmh: this.maxSpeedKmh,
             overtakeCount: this.overtakeCount,
@@ -2024,13 +2350,14 @@ export class HighwayEngine {
     this.playerCar.tailLightMaterial.emissiveIntensity =
       brakeTailActive ? 5.2 : lightsOnIntensity(this.activeWeather, inTunnel);
 
-    // Ultra-HD Dynamic Rear Brake PointLight, Glowing Carbon-Ceramic Brake Rotors & Exhaust Shift Flame
-    const isUltra = !this.isSoftwareGl && this.qualityMode === QualityMode.Ultra;
+    // Dynamic Rear Brake PointLight, Glowing Carbon-Ceramic Brake Rotors & Exhaust Shift Flame
+    const useDynamicLights = !this.isSoftwareGl && this.graphicsSettings.headlightSpots;
+    const useParticles = !this.isSoftwareGl && this.graphicsSettings.particlesAndWind;
     if (this.brakePointLight) {
-      this.brakePointLight.intensity = isUltra && brakeTailActive ? 6.5 : 0;
+      this.brakePointLight.intensity = useDynamicLights && brakeTailActive ? 6.5 : 0;
     }
     const targetBrakeGlow =
-      isUltra && brakeAudioAmt > 0.25 && curAbsKmh > 80 ? Math.min(2.6, (curAbsKmh - 70) / 80) : 0;
+      useDynamicLights && brakeAudioAmt > 0.25 && curAbsKmh > 80 ? Math.min(2.6, (curAbsKmh - 70) / 80) : 0;
     this.brakeGlow = THREE.MathUtils.damp(
       this.brakeGlow,
       targetBrakeGlow,
@@ -2042,11 +2369,11 @@ export class HighwayEngine {
     if (this.shiftFlameTimer > 0 && !spec.IS_DIRECT_DRIVE) {
       this.shiftFlameTimer = Math.max(0, this.shiftFlameTimer - dt);
       const t = this.shiftFlameTimer / 0.16;
-      this.playerCar.exhaustFlameGroup.visible = isUltra;
+      this.playerCar.exhaustFlameGroup.visible = useParticles;
       this.playerCar.exhaustFlameMat.opacity = t * 0.92;
       this.playerCar.exhaustFlameGroup.scale.set(1, 1, 0.7 + t * 0.8);
       if (this.exhaustFlashLight) {
-        this.exhaustFlashLight.intensity = isUltra ? t * 14.0 : 0;
+        this.exhaustFlashLight.intensity = useDynamicLights ? t * 14.0 : 0;
       }
     } else {
       this.playerCar.exhaustFlameGroup.visible = false;
@@ -2085,6 +2412,20 @@ export class HighwayEngine {
     });
 
     return { slipstream, tireSlip, absActive };
+  }
+
+  private sampleTrafficCruiseKmh(archetype: TrafficArchetype, s: number): number {
+    const spec = TRAFFIC_SPECS[archetype];
+    let minKmh = spec.minSpeedKmh;
+    let maxKmh = spec.maxSpeedKmh;
+    if (archetype !== TrafficArchetype.BoxTruck) {
+      const in120Zone = !this.jctState && s >= 53300 && s <= 198000;
+      if (!in120Zone) {
+        minKmh = Math.min(minKmh, 92);
+        maxKmh = Math.min(maxKmh, 108);
+      }
+    }
+    return THREE.MathUtils.lerp(minKmh, maxKmh, Math.random());
   }
 
   private syncPlayerCarTransform(dt: number, steerInput: number): void {
@@ -2310,7 +2651,7 @@ export class HighwayEngine {
         tv.laneChangeLatVel = 0;
         tv.nearMissAwarded = false;
         tv.patrolWarned = false;
-        tv.cruiseSpeedMs = THREE.MathUtils.lerp(spec.minSpeedKmh, spec.maxSpeedKmh, Math.random()) / 3.6;
+        tv.cruiseSpeedMs = this.sampleTrafficCruiseKmh(tv.archetype, tv.s) / 3.6;
         tv.speedMs = tv.cruiseSpeedMs;
       }
 
@@ -2551,6 +2892,10 @@ export class HighwayEngine {
       (speedNorm > 0.65 ? (Math.random() - 0.5) * 0.018 * (speedNorm - 0.65) : 0) +
       (this.cameraShake > 0 ? (Math.random() - 0.5) * this.cameraShake * 0.35 : 0);
 
+    if (this.playerCar.riderGroup) {
+      this.playerCar.riderGroup.visible = this.cameraMode === CameraMode.Chase;
+    }
+
     if (this.cameraMode === CameraMode.Chase) {
       const targetPunch = isAttract
         ? 0
@@ -2591,8 +2936,8 @@ export class HighwayEngine {
       this.camInitialized = true;
     } else if (this.cameraMode === CameraMode.Hood) {
       const hoodPitchBias = -this.playerPitch * 0.6;
-      const hoodBack = isBike ? -0.15 : -0.22;
-      const hoodHeight = isBike ? 1.32 : 1.24;
+      const hoodBack = isBike ? -0.04 : -0.22;
+      const hoodHeight = isBike ? 1.24 : 1.24;
       this._desiredCamPos.set(
         carX + fwdX * hoodBack + microVib * 0.35,
         roadY + hoodHeight + microVib * 0.35,
@@ -2600,22 +2945,22 @@ export class HighwayEngine {
       );
       this._desiredCamLook.set(
         carX + fwdX * 26,
-        roadY + (isBike ? 0.65 : 0.45) + Math.sin(carPitch) * 26 + hoodPitchBias * 8,
+        roadY + (isBike ? 0.84 : 0.45) + Math.sin(carPitch) * 26 + hoodPitchBias * 8,
         carZ + fwdZ * 26,
       );
       this.camPos.copy(this._desiredCamPos);
       this.camLook.copy(this._desiredCamLook);
       this.camInitialized = true;
     } else {
-      const bumperFwd = spec.HALF_LENGTH_M + 0.08;
+      const bumperFwd = spec.HALF_LENGTH_M + (isBike ? 0.16 : 0.08);
       this._desiredCamPos.set(
         carX + fwdX * bumperFwd + microVib * 0.4,
-        roadY + (isBike ? 0.72 : 0.66) + microVib * 0.4,
+        roadY + (isBike ? 0.78 : 0.66) + microVib * 0.4,
         carZ + fwdZ * bumperFwd,
       );
       this._desiredCamLook.set(
         carX + fwdX * 36,
-        roadY + (isBike ? 0.68 : 0.62) + Math.sin(carPitch) * 36,
+        roadY + (isBike ? 0.72 : 0.62) + Math.sin(carPitch) * 36,
         carZ + fwdZ * 36,
       );
       this.camPos.copy(this._desiredCamPos);

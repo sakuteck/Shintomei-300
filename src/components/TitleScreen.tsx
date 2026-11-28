@@ -64,7 +64,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               SHIN-TOMEI EXPRESSWAY
             </div>
             <div className="text-[11px] text-slate-300 hidden sm:block [@media(max-height:540px)]:hidden">
-              伊勢原JCT 〜 駿河湾沼津 〜 静岡 〜 浜松いなさJCT
+              海老名南JCT 〜 御殿場 〜 静岡 〜 浜松 〜 豊田東JCT（全33施設・253.2km）
             </div>
           </div>
         </div>
@@ -115,7 +115,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <span className="block sm:inline sm:ml-2 text-sky-300">ハイウェイ・シミュレーター</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed [@media(max-height:540px)]:hidden">
-              実在SA・PA・IC（駿河湾沼津・清水・静岡・掛川・浜松）と天候変化の中、時速300kmの非日常を体感。周囲の一般車は現実の高速基準（原則100km/h・一部指定区間120km/h・大型90km/h）で走行しています。
+              海老名南JCT(KP0.0)から豊田東JCT(KP253.2)まで全33のSA・PA・IC・JCTを実距離で再現。GTカー・EV・バイクそれぞれの自然な加速とハンドリングで、現実基準（原則100km/h・御殿場〜浜松いなさ120km/h）の交通流を駆け抜けます。
             </p>
           </div>
 

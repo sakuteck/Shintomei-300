@@ -8,6 +8,7 @@ import {
   RouteMilestone,
   SHIN_TOMEI_ROUTE,
 } from './constants';
+import { GraphicsSettings } from '../types/game';
 import {
   createGantryStructure,
   createGoreNoseAssembly,
@@ -858,8 +859,8 @@ export class HighwayWorld {
   private tunnelPool: THREE.Group[] = [];
   private tunnelLightMat: THREE.MeshStandardMaterial;
 
-  // Bespoke Milestone Complexes (each SA, PA, IC, JCT has its own real-world architecture)
-  private facilityMap = new Map<FacilityStyleId, THREE.Group>();
+  // Bespoke Milestone Complexes (pooled IC/JCT & bespoke SA/PA architecture across 33 facilities)
+  private facilityPools = new Map<FacilityStyleId, THREE.Group[]>();
   private jctEndGate: THREE.Group;
   private divergeGorePool: THREE.Group[] = [];
   private mergeGorePool: THREE.Group[] = [];
@@ -907,6 +908,20 @@ export class HighwayWorld {
   private windMat: THREE.LineBasicMaterial;
   private windPositions: Float32Array;
   private readonly windCount = 84;
+
+  // GPU-only Volumetric Wake Mist & Road Spray (zero CPU per-particle iteration!)
+  private gpuMistPoints: THREE.Points;
+  private gpuMistMat: THREE.ShaderMaterial;
+  private readonly gpuMistCount = 560;
+
+  private readonly roadShaderUniforms = {
+    uUltraRoadTime: { value: 0 },
+    uUltraRoadRain: { value: 0 },
+    uUltraRoadFx: { value: 0 },
+  };
+  private readonly terrainShaderUniforms = {
+    uUltraTerrainFx: { value: 0 },
+  };
 
   private lastBaseSeg = Number.NaN;
   private ledMessageTimer = 0;
@@ -1068,7 +1083,7 @@ export class HighwayWorld {
     this.skyMesh.frustumCulled = false;
     scene.add(this.skyMesh);
 
-    // 1. Road Surface Materials (MeshPhysicalMaterial supports wet clearcoat rain mirror sheen in Ultra mode)
+    // 1. Road Surface Materials (MeshPhysicalMaterial + GPU-only world-space puddle mirror & raindrop ripple shader)
     this.roadMaterial = new THREE.MeshPhysicalMaterial({
       map: textures.roadAlbedo,
       roughnessMap: textures.roadRoughness,
@@ -1077,9 +1092,115 @@ export class HighwayWorld {
       roughness: 0.9,
       metalness: 0.06,
       envMapIntensity: 0.14,
-      clearcoat: 0.0,
-      clearcoatRoughness: 0.12,
+      clearcoat: isSoftwareGl ? 0.0 : 0.02,
+      clearcoatRoughness: 0.1,
     });
+    if (!isSoftwareGl) {
+      this.roadMaterial.customProgramCacheKey = () => 'ultra-road-pbr-v2';
+      this.roadMaterial.onBeforeCompile = (shader) => {
+        shader.uniforms.uUltraRoadTime = this.roadShaderUniforms.uUltraRoadTime;
+        shader.uniforms.uUltraRoadRain = this.roadShaderUniforms.uUltraRoadRain;
+        shader.uniforms.uUltraRoadFx = this.roadShaderUniforms.uUltraRoadFx;
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+varying vec3 vUltraWorldPos;
+varying vec3 vUltraRippleX;
+varying vec3 vUltraRippleZ;`,
+          )
+          .replace(
+            '#include <project_vertex>',
+            `#include <project_vertex>
+vUltraWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vUltraRippleX = normalize(normalMatrix * vec3(1.0, 0.0, 0.0));
+vUltraRippleZ = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));`,
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform float uUltraRoadTime;
+uniform float uUltraRoadRain;
+uniform float uUltraRoadFx;
+varying vec3 vUltraWorldPos;
+varying vec3 vUltraRippleX;
+varying vec3 vUltraRippleZ;
+
+float uwHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float uwNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(uwHash21(i + vec2(0.0, 0.0)), uwHash21(i + vec2(1.0, 0.0)), u.x),
+    mix(uwHash21(i + vec2(0.0, 1.0)), uwHash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+float uwFbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 3; i++) {
+    v += a * uwNoise(p);
+    p *= 2.07;
+    a *= 0.5;
+  }
+  return v;
+}`,
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+float uwPuddle = 0.0;
+float uwWet = 0.0;
+float uwRut = 0.0;
+if (uUltraRoadFx > 0.5) {
+  float uwGrain = uwNoise(vUltraWorldPos.xz * 6.4);
+  diffuseColor.rgb *= mix(0.93, 1.07, uwGrain);
+  uwRut = 0.5 + 0.5 * cos(vUltraWorldPos.x * 1.68);
+  uwWet = smoothstep(0.04, 0.52, uUltraRoadRain);
+  float uwPool = uwFbm(vUltraWorldPos.xz * vec2(0.11, 0.036));
+  uwPuddle = smoothstep(0.44, 0.68, uwPool + uwRut * 0.16) * uwWet;
+  diffuseColor.rgb *= mix(1.0, 0.48, uwPuddle * 0.9);
+}`,
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+if (uUltraRoadFx > 0.5) {
+  // Dry tire-rut specular sheen + mirror-like rainwater puddles
+  roughnessFactor *= mix(1.0, 0.78, uwRut * (1.0 - uwWet) * 0.72);
+  roughnessFactor = mix(roughnessFactor, 0.04, uwPuddle);
+}`,
+          )
+          .replace(
+            '#include <clearcoat_normal_fragment_maps>',
+            `#include <clearcoat_normal_fragment_maps>
+#ifdef USE_CLEARCOAT
+if (uUltraRoadFx > 0.5 && uwPuddle > 0.05) {
+  vec2 cellUv = vUltraWorldPos.xz * 2.4;
+  vec2 cellId = floor(cellUv);
+  vec2 cellF = fract(cellUv) - 0.5;
+  float phase = uwHash21(cellId);
+  float tCycle = fract(uUltraRoadTime * 1.45 + phase);
+  vec2 centerOff = vec2(uwHash21(cellId + 7.1), uwHash21(cellId + 19.3)) - 0.5;
+  vec2 dVec = cellF - centerOff * 0.55;
+  float dist = length(dVec) + 0.0001;
+  float wave = sin(dist * 34.0 - tCycle * 18.0) * exp(-dist * 5.2) * (1.0 - tCycle);
+  vec2 grad = (dVec / dist) * wave * uwPuddle * 0.24;
+  clearcoatNormal = normalize(clearcoatNormal + vUltraRippleX * grad.x + vUltraRippleZ * grad.y);
+}
+#endif`,
+          );
+      };
+    }
 
     this.roadGeo = createRibbonGeometry(2);
     const roadMesh = new THREE.Mesh(this.roadGeo, this.roadMaterial);
@@ -1209,6 +1330,56 @@ export class HighwayWorld {
       metalness: 0.0,
       envMapIntensity: 0.1,
     });
+    if (!isSoftwareGl) {
+      this.terrainMaterial.customProgramCacheKey = () => 'ultra-terrain-pbr-v1';
+      this.terrainMaterial.onBeforeCompile = (shader) => {
+        shader.uniforms.uUltraTerrainFx = this.terrainShaderUniforms.uUltraTerrainFx;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+varying vec3 vTerrainWorldPos;`,
+          )
+          .replace(
+            '#include <project_vertex>',
+            `#include <project_vertex>
+vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform float uUltraTerrainFx;
+varying vec3 vTerrainWorldPos;
+float utHash(vec2 p) {
+  p = fract(p * vec2(234.34, 435.345));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+float utNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(utHash(i), utHash(i + vec2(1.0, 0.0)), u.x),
+    mix(utHash(i + vec2(0.0, 1.0)), utHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}`,
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+if (uUltraTerrainFx > 0.5) {
+  float macroPatch = utNoise(vTerrainWorldPos.xz * 0.018);
+  float ridgeRow = 0.5 + 0.5 * sin(vTerrainWorldPos.z * 0.48 + macroPatch * 4.5);
+  vec3 lushTea = vec3(0.76, 0.96, 0.72);
+  vec3 deepPine = vec3(0.56, 0.74, 0.58);
+  diffuseColor.rgb *= mix(deepPine, lushTea, mix(macroPatch, ridgeRow, 0.35));
+}`,
+          );
+      };
+    }
     this.terrainLeftGeo = createRibbonGeometry(5);
     const terLeft = new THREE.Mesh(this.terrainLeftGeo, this.terrainMaterial);
     terLeft.receiveShadow = !isSoftwareGl;
@@ -1320,20 +1491,35 @@ export class HighwayWorld {
           return createKakegawaPaComplex(textures);
         case 'hamamatsu-sa':
           return createHamamatsuSaComplex(textures);
-        case 'shinfuji-ic':
-        case 'shimada-ic':
+        case 'ic-exit':
           return createIcExitComplex(textures);
+        case 'jct-overpass':
         default:
           return createJctOverpass(textures);
       }
     };
 
-    for (const m of SHIN_TOMEI_ROUTE) {
-      const grp = buildFacility(m.styleId);
-      grp.visible = false;
-      scene.add(grp);
-      this.facilityMap.set(m.styleId, grp);
-    }
+    const poolSizes: Record<FacilityStyleId, number> = {
+      'jct-overpass': 2,
+      'ic-exit': 2,
+      'suruga-sa': 1,
+      'shimizu-pa': 1,
+      'shizuoka-sa': 1,
+      'kakegawa-pa': 1,
+      'hamamatsu-sa': 1,
+    };
+
+    (Object.keys(poolSizes) as FacilityStyleId[]).forEach((styleId) => {
+      const count = poolSizes[styleId];
+      const pool: THREE.Group[] = [];
+      for (let i = 0; i < count; i++) {
+        const grp = buildFacility(styleId);
+        grp.visible = false;
+        scene.add(grp);
+        pool.push(grp);
+      }
+      this.facilityPools.set(styleId, pool);
+    });
 
     for (let i = 0; i < 3; i++) {
       const dg = createGoreNoseAssembly(textures, 'diverge');
@@ -1637,16 +1823,100 @@ export class HighwayWorld {
     this.windLines.frustumCulled = false;
     this.windLines.visible = false;
     scene.add(this.windLines);
+
+    // 23. GPU-Only Volumetric Wake Mist & Ground-Effect Vortex Shader Particles
+    const gpuMistGeo = new THREE.BufferGeometry();
+    const mistSeeds = new Float32Array(this.gpuMistCount * 4);
+    const mistDummyPos = new Float32Array(this.gpuMistCount * 3);
+    for (let i = 0; i < this.gpuMistCount; i++) {
+      mistSeeds[i * 4] = Math.random(); // phase offset
+      mistSeeds[i * 4 + 1] = i % 2 === 0 ? -1.0 : 1.0; // wheel side
+      mistSeeds[i * 4 + 2] = Math.random(); // spread seed
+      mistSeeds[i * 4 + 3] = 0.65 + Math.random() * 0.95; // particle scale seed
+    }
+    gpuMistGeo.setAttribute('position', new THREE.BufferAttribute(mistDummyPos, 3));
+    gpuMistGeo.setAttribute('aSeed', new THREE.BufferAttribute(mistSeeds, 4));
+
+    this.gpuMistMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSpeedMs: { value: 0 },
+        uRainAmount: { value: 0 },
+        uOpacity: { value: 0 },
+        uPixelRatio: { value: 1 },
+        uMistColor: { value: new THREE.Color(0xdbeafe) },
+      },
+      vertexShader: `
+        attribute vec4 aSeed;
+        uniform float uTime;
+        uniform float uSpeedMs;
+        uniform float uRainAmount;
+        uniform float uPixelRatio;
+        varying float vLife;
+        varying float vSpread;
+
+        void main() {
+          float rate = 1.65 + uSpeedMs * 0.025;
+          float life = fract(aSeed.x + uTime * rate);
+          vLife = life;
+          vSpread = aSeed.z;
+
+          float side = aSeed.y;
+          float lateralSpread = (0.78 + life * (0.95 + aSeed.z * 0.75)) * side;
+          float heightRise = 0.12 + life * (0.65 + aSeed.z * 1.1) * clamp(uSpeedMs / 50.0, 0.2, 1.5);
+          float wakeBack = 1.35 + life * (5.5 + uSpeedMs * 0.22);
+
+          vec3 localPos = vec3(
+            lateralSpread + sin(life * 9.0 + aSeed.z * 6.28) * 0.22 * life,
+            heightRise,
+            wakeBack
+          );
+          vec4 mvPos = modelViewMatrix * vec4(localPos, 1.0);
+          gl_Position = projectionMatrix * mvPos;
+
+          float basePx = (14.0 + life * 48.0) * aSeed.w * (0.65 + uRainAmount * 0.55);
+          gl_PointSize = clamp(basePx * uPixelRatio / max(1.0, -mvPos.z), 2.0, 88.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        uniform vec3 uMistColor;
+        varying float vLife;
+        varying float vSpread;
+
+        void main() {
+          vec2 c = gl_PointCoord - 0.5;
+          float r = length(c) * 2.0;
+          if (r > 1.0) discard;
+          float soft = pow(1.0 - r, 2.2);
+          float env = sin(vLife * 3.14159265);
+          float alpha = soft * env * uOpacity * (0.65 + 0.35 * vSpread);
+          gl_FragColor = vec4(uMistColor, alpha);
+        }
+      `,
+    });
+    this.gpuMistPoints = new THREE.Points(gpuMistGeo, this.gpuMistMat);
+    this.gpuMistPoints.frustumCulled = false;
+    this.gpuMistPoints.visible = false;
+    scene.add(this.gpuMistPoints);
   }
 
   public setJctBranch(milestone: RouteMilestone | null): void {
     activeJctBranchMilestone = milestone;
     activeJctBranchSeed = milestone
-      ? milestone.id === 'isehara-jct'
-        ? 1.1
-        : milestone.id === 'shinshimizu-jct'
-          ? 2.4
-          : 3.7
+      ? milestone.id === 'ebina-minami-jct'
+        ? 0.6
+        : milestone.id === 'isehara-jct'
+          ? 1.1
+          : milestone.id === 'gotenba-jct'
+            ? 1.7
+            : milestone.id === 'shinshimizu-jct'
+              ? 2.4
+              : milestone.id === 'hamamatsu-inasa-jct'
+                ? 3.1
+                : 3.7
       : 0;
     this.lastBaseSeg = Number.NaN;
     for (const g of this.gantries) {
@@ -1660,7 +1930,7 @@ export class HighwayWorld {
     playerLaneOffset: number,
     playerSpeedMs: number,
     dt: number,
-    isUltra: boolean,
+    fx: GraphicsSettings,
     weatherParams: {
       rainAmount: number;
       lampIntensity: number;
@@ -1719,7 +1989,10 @@ export class HighwayWorld {
       }
     }
 
-    const useUltraFx = isUltra && !this.isSoftwareGl;
+    const useSkyTerrain = fx.skyAndTerrainDetail;
+    const useRoadPuddles = fx.roadPuddles && !this.isSoftwareGl;
+    const useParticles = fx.particlesAndWind && !this.isSoftwareGl;
+    const useDynamicLights = fx.headlightSpots && !this.isSoftwareGl;
 
     // Update sky dome shader uniforms
     const curX = roadCenterX(playerS);
@@ -1735,25 +2008,30 @@ export class HighwayWorld {
     this.skyMat.uniforms.uStarIntensity.value = weatherParams.starIntensity * (1 - weatherParams.tunnelBlend);
     this.skyMat.uniforms.uCloudOpacity.value = Math.max(0.12, 0.4 - weatherParams.starIntensity * 0.25);
     this.skyMat.uniforms.uRainAmount.value = weatherParams.rainAmount;
-    this.skyMat.uniforms.uUltraDetail.value = useUltraFx ? 1.0 : 0.0;
+    this.skyMat.uniforms.uUltraDetail.value = useSkyTerrain ? 1.0 : 0.0;
     this.skyMat.uniforms.uTime.value = this.elapsedTime;
 
     this.groundFloorMesh.position.set(curX, -26, -playerS);
     this.mountainRingMesh.position.set(curX, -8, -playerS);
 
-    if (useUltraFx) {
-      this.roadMaterial.clearcoat = Math.min(0.9, weatherParams.rainAmount * 0.92);
-      this.roadMaterial.clearcoatRoughness = 0.12;
-      this.roadMaterial.roughness = THREE.MathUtils.lerp(weatherParams.asphaltRoughness, 0.18, weatherParams.rainAmount * 0.65);
-      this.roadMaterial.envMapIntensity = THREE.MathUtils.lerp(weatherParams.asphaltEnvIntensity, 1.05, weatherParams.rainAmount);
+    this.roadShaderUniforms.uUltraRoadTime.value = this.elapsedTime;
+    this.roadShaderUniforms.uUltraRoadRain.value = weatherParams.rainAmount;
+    this.roadShaderUniforms.uUltraRoadFx.value = useRoadPuddles ? 1.0 : 0.0;
+    this.terrainShaderUniforms.uUltraTerrainFx.value = useSkyTerrain && !this.isSoftwareGl ? 1.0 : 0.0;
+
+    if (useRoadPuddles) {
+      this.roadMaterial.clearcoat = Math.max(0.03, Math.min(0.96, weatherParams.rainAmount * 0.96));
+      this.roadMaterial.clearcoatRoughness = THREE.MathUtils.lerp(0.28, 0.07, weatherParams.rainAmount);
+      this.roadMaterial.roughness = THREE.MathUtils.lerp(weatherParams.asphaltRoughness, 0.16, weatherParams.rainAmount * 0.68);
+      this.roadMaterial.envMapIntensity = THREE.MathUtils.lerp(weatherParams.asphaltEnvIntensity, 1.28, weatherParams.rainAmount);
     } else {
-      this.roadMaterial.clearcoat = 0;
+      this.roadMaterial.clearcoat = this.isSoftwareGl ? 0 : 0.02;
       this.roadMaterial.roughness = weatherParams.asphaltRoughness;
       this.roadMaterial.envMapIntensity = weatherParams.asphaltEnvIntensity;
     }
 
     for (const lamp of this.lamps) {
-      lamp.bulbMat.emissiveIntensity = weatherParams.lampIntensity * (useUltraFx ? 4.2 : 3.0);
+      lamp.bulbMat.emissiveIntensity = weatherParams.lampIntensity * (fx.bloom ? 4.2 : 3.0);
     }
 
     this.ledMessageTimer += dt;
@@ -1775,7 +2053,7 @@ export class HighwayWorld {
 
     if (weatherParams.rainAmount > 0.02 && !isTunnelAt(playerS)) {
       this.rainLines.visible = true;
-      this.rainMat.opacity = Math.min(useUltraFx ? 0.68 : 0.56, weatherParams.rainAmount * (useUltraFx ? 0.64 : 0.5));
+      this.rainMat.opacity = Math.min(useParticles ? 0.68 : 0.56, weatherParams.rainAmount * (useParticles ? 0.64 : 0.5));
       this.rainLines.position.set(roadCenterX(playerS), roadElevationY(playerS), -playerS);
 
       const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
@@ -1797,9 +2075,9 @@ export class HighwayWorld {
       this.rainLines.visible = false;
     }
 
-    // Ultra-HD Dynamic Tunnel Overhead PointLights
+    // Dynamic Tunnel Overhead PointLights
     const inTunnel = isTunnelAt(playerS);
-    if (useUltraFx && (inTunnel || weatherParams.tunnelBlend > 0.08)) {
+    if (useDynamicLights && (inTunnel || weatherParams.tunnelBlend > 0.08)) {
       const baseTunnelS = Math.floor(playerS / 20) * 20;
       for (let i = 0; i < this.tunnelLights.length; i++) {
         const ls = baseTunnelS + (i - 0.5) * 20;
@@ -1815,8 +2093,8 @@ export class HighwayWorld {
       for (const tl of this.tunnelLights) tl.intensity = 0;
     }
 
-    // Ultra-HD Rolling Expressway Streetlamp PointLights (Night/Sunset/Rain)
-    if (useUltraFx && weatherParams.lampIntensity > 0.15 && !inTunnel) {
+    // Rolling Expressway Streetlamp PointLights (Night/Sunset/Rain)
+    if (useDynamicLights && weatherParams.lampIntensity > 0.15 && !inTunnel) {
       const baseLampS = Math.floor(playerS / 40) * 40;
       for (let i = 0; i < this.lampLights.length; i++) {
         const ls = baseLampS + i * 40;
@@ -1832,9 +2110,9 @@ export class HighwayWorld {
       for (const sl of this.lampLights) sl.intensity = 0;
     }
 
-    // Ultra-HD Aerodynamic High-Speed Wind Streaks (165km/h+)
+    // Aerodynamic High-Speed Wind Streaks (165km/h+)
     const speedKmh = Math.abs(playerSpeedMs) * 3.6;
-    if (useUltraFx && speedKmh > 165 && dt > 0) {
+    if (useParticles && speedKmh > 165 && dt > 0) {
       const windAlpha = THREE.MathUtils.clamp((speedKmh - 165) / 135, 0, 1);
       this.windLines.visible = true;
       this.windMat.opacity = windAlpha * 0.28;
@@ -1862,8 +2140,8 @@ export class HighwayWorld {
       this.windLines.visible = false;
     }
 
-    // Ultra-HD Rear Tire Rain Spray Wake Particles
-    if (useUltraFx && weatherParams.rainAmount > 0.22 && !inTunnel && playerSpeedMs > 12) {
+    // Rear Tire Rain Spray Wake Particles
+    if (useParticles && weatherParams.rainAmount > 0.22 && !inTunnel && playerSpeedMs > 12) {
       this.sprayPoints.visible = true;
       this.sprayMat.size = 0.42;
       this.sprayMat.opacity = Math.min(0.48, weatherParams.rainAmount * Math.min(1, playerSpeedMs / 55) * 0.48);
@@ -1892,6 +2170,32 @@ export class HighwayWorld {
       posAttr.needsUpdate = true;
     } else {
       this.sprayPoints.visible = false;
+    }
+
+    // GPU-Only Volumetric Tire Wake Mist (active in Rain or >210km/h aero mist)
+    const mistActive =
+      useParticles &&
+      !inTunnel &&
+      playerSpeedMs > 14 &&
+      (weatherParams.rainAmount > 0.12 || speedKmh > 210);
+    if (mistActive) {
+      this.gpuMistPoints.visible = true;
+      this.gpuMistPoints.position.set(
+        roadCenterX(playerS) + playerLaneOffset,
+        getSurfaceElevationAt(playerS, playerLaneOffset),
+        -playerS,
+      );
+      this.gpuMistPoints.rotation.y = -Math.atan2(roadCenterDX(playerS), 1);
+      this.gpuMistMat.uniforms.uTime.value = this.elapsedTime;
+      this.gpuMistMat.uniforms.uSpeedMs.value = playerSpeedMs;
+      this.gpuMistMat.uniforms.uRainAmount.value = weatherParams.rainAmount;
+      const rainOpacity = weatherParams.rainAmount * Math.min(1, playerSpeedMs / 50) * 0.34;
+      const aeroOpacity = THREE.MathUtils.clamp((speedKmh - 210) / 90, 0, 1) * 0.085;
+      this.gpuMistMat.uniforms.uOpacity.value = Math.max(rainOpacity, aeroOpacity);
+      this.gpuMistMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2.5);
+      this.gpuMistMat.uniforms.uMistColor.value.copy(weatherParams.skyHorizon).lerp(new THREE.Color(0xeef6ff), 0.55);
+    } else {
+      this.gpuMistPoints.visible = false;
     }
   }
 
@@ -1967,7 +2271,10 @@ export class HighwayWorld {
     // Place bespoke SA, PA, IC, and JCT landmark complexes & gore nose assemblies along visible range
     let divGoreIdx = 0;
     let mrgGoreIdx = 0;
-    for (const grp of this.facilityMap.values()) grp.visible = false;
+    const facilityPoolIdx = new Map<FacilityStyleId, number>();
+    for (const pool of this.facilityPools.values()) {
+      for (const grp of pool) grp.visible = false;
+    }
     for (const dg of this.divergeGorePool) dg.visible = false;
     for (const mg of this.mergeGorePool) mg.visible = false;
 
@@ -2028,8 +2335,11 @@ export class HighwayWorld {
         const mYaw = -Math.atan2(roadCenterDX(ms), 1);
         const mPitch = Math.atan(roadElevationDY(ms));
 
-        const facilityGrp = this.facilityMap.get(m.styleId);
+        const pool = this.facilityPools.get(m.styleId);
+        const usedIdx = facilityPoolIdx.get(m.styleId) ?? 0;
+        const facilityGrp = pool && usedIdx < pool.length ? pool[usedIdx] : null;
         if (facilityGrp) {
+          facilityPoolIdx.set(m.styleId, usedIdx + 1);
           facilityGrp.visible = true;
           if (m.type === 'sa' || m.type === 'pa') {
             const lift = m.type === 'sa' ? 2.2 : 1.2;
@@ -2592,5 +2902,7 @@ export class HighwayWorld {
     this.sprayPoints.geometry.dispose();
     this.windMat.dispose();
     this.windLines.geometry.dispose();
+    this.gpuMistMat.dispose();
+    this.gpuMistPoints.geometry.dispose();
   }
 }
