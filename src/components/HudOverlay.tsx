@@ -79,6 +79,500 @@ interface HudOverlayProps {
   onShowLegalGuide: () => void;
 }
 
+interface BikeBumperCockpitProps {
+  telemetry: TelemetrySnapshot;
+  speedRounded: number;
+  gearDisplay: string;
+  isReverse: boolean;
+  gripPct: number;
+  compact?: boolean;
+}
+
+const BikeBumperCockpit: React.FC<BikeBumperCockpitProps> = ({
+  telemetry,
+  speedRounded,
+  gearDisplay,
+  isReverse,
+  gripPct,
+  compact = false,
+}) => {
+  const maxTachRpm = 14500;
+  const redlineRpm = 12500;
+  const rpmClamped = Math.min(maxTachRpm, Math.max(0, telemetry.rpm));
+  const rpmArcPct = (rpmClamped / maxTachRpm) * 100;
+  const rpmK = (rpmClamped / 1000).toFixed(1);
+  const isRedline = rpmClamped >= redlineRpm;
+  const isShiftFlash = rpmClamped >= 13200;
+
+  const throttlePct = Math.round(Math.min(1, Math.max(0, telemetry.throttle)) * 100);
+  const throttleDeg = Math.round(Math.min(1, Math.max(0, telemetry.throttle)) * 65);
+  const isWot = telemetry.throttle >= 0.92;
+
+  const brakeNorm = Math.min(1, Math.max(0, telemetry.brake));
+  const brakePct = Math.round(brakeNorm * 100);
+  const brakeBarPressure = Math.round(brakeNorm * 125);
+  const brakeHeatNorm = Math.min(1, Math.max(0, telemetry.brakeHeat));
+  const brakeTempC = Math.round(45 + brakeHeatNorm * 635);
+
+  const leanClamped = Math.max(-52, Math.min(52, telemetry.leanDeg));
+  const absLean = Math.round(Math.abs(leanClamped));
+  const leanDir = leanClamped > 1 ? '▶' : leanClamped < -1 ? '◀' : '●';
+
+  const gearLabel =
+    telemetry.isParked ? 'P' : telemetry.gear === 0 ? 'N' : isReverse ? 'R' : gearDisplay;
+
+  // Swept tachometer arc math: cx=110, cy=92, r=74, -210deg to +30deg (240deg sweep)
+  const cx = 110;
+  const cy = 92;
+  const radius = 74;
+  const needleAngleDeg = -210 + (rpmArcPct / 100) * 240;
+  const needleRad = (needleAngleDeg * Math.PI) / 180;
+  const needleTipX = cx + (radius - 6) * Math.cos(needleRad);
+  const needleTipY = cy + (radius - 6) * Math.sin(needleRad);
+  const needleTailX = cx - 14 * Math.cos(needleRad);
+  const needleTailY = cy - 14 * Math.sin(needleRad);
+
+  const ticks = [0, 2, 4, 6, 8, 10, 12, 14];
+
+  return (
+    <div
+      className={`pointer-events-none select-none flex items-end justify-center ${
+        compact ? 'gap-1.5 scale-[0.88] origin-bottom' : 'gap-2.5'
+      }`}
+    >
+      {/* LEFT MODULE: Brembo Radial Front Brake Lever, Line Pressure & Rotor Heat */}
+      <div
+        className={`${
+          compact ? 'w-[122px] p-2' : 'w-[152px] p-2.5'
+        } rounded-2xl bg-[#070b14]/92 border ${
+          telemetry.absActive
+            ? 'border-red-400 shadow-[0_0_18px_rgba(248,113,113,0.45)]'
+            : brakeNorm > 0.08
+              ? 'border-rose-500/80 shadow-xl'
+              : 'border-slate-700/85 shadow-xl'
+        } text-slate-100 tabular-nums`}
+      >
+        <div className="flex items-center justify-between text-[9px] font-bold tracking-wider uppercase text-slate-400">
+          <span>FRONT BRAKE</span>
+          <span
+            className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
+              telemetry.absActive
+                ? 'bg-red-500 text-white animate-pulse'
+                : 'bg-slate-800/90 text-slate-500'
+            }`}
+          >
+            ABS
+          </span>
+        </div>
+
+        {/* Interactive CNC Brake Lever & Master Cylinder SVG */}
+        <div className="mt-1 flex items-center gap-1.5">
+          <svg
+            viewBox="0 0 116 64"
+            className={`${compact ? 'w-[82px] h-[44px]' : 'w-[104px] h-[54px]'} shrink-0`}
+            aria-hidden="true"
+          >
+            {/* Master Cylinder Reservoir & Body */}
+            <rect x="83" y="4" width="16" height="12" rx="3" fill="#1e293b" stroke="#64748b" strokeWidth="1.2" />
+            <rect x="85" y="7" width="12" height="6" rx="1.5" fill="#f59e0b" opacity="0.65" />
+            <rect x="82" y="18" width="24" height="14" rx="4" fill="#334155" stroke="#94a3b8" strokeWidth="1.2" />
+            {/* Left Clip-On Handlebar Grip */}
+            <rect x="8" y="42" width="76" height="13" rx="5" fill="#0f172a" stroke="#475569" strokeWidth="1.4" />
+            {[16, 24, 32, 40, 48, 56, 64, 72].map((gx) => (
+              <line key={gx} x1={gx} y1="43" x2={gx} y2="54" stroke="#334155" strokeWidth="1.5" />
+            ))}
+            <rect x="2" y="43" width="7" height="11" rx="2" fill="#64748b" />
+            {/* Travel Gap Guide Arc */}
+            <path
+              d="M 18 16 Q 13 28 21 38"
+              fill="none"
+              stroke={brakeNorm > 0.05 ? '#fb7185' : '#334155'}
+              strokeWidth="1.5"
+              strokeDasharray="2 2"
+            />
+            {/* Pivoting CNC Brembo Brake Lever */}
+            <g transform={`rotate(${-brakeNorm * 19} 90 25)`}>
+              <path
+                d="M 90 21 L 20 14 Q 11 13 11 19 Q 11 23 18 23 L 88 28 Z"
+                fill={brakeNorm > 0.15 ? '#e2e8f0' : '#94a3b8'}
+                stroke="#f8fafc"
+                strokeWidth="1"
+              />
+              <circle cx="14" cy="18.5" r="4" fill="#cbd5e1" stroke="#475569" strokeWidth="1" />
+              <circle cx="90" cy="24.5" r="3" fill="#f97316" />
+            </g>
+          </svg>
+
+          {/* Vertical Hydraulic Pressure Bar */}
+          <div className="h-[48px] w-2.5 rounded-full bg-slate-900 border border-slate-700 overflow-hidden flex flex-col justify-end p-[1px]">
+            <div
+              className={`w-full rounded-full transition-all duration-75 ${
+                brakePct > 75 ? 'bg-rose-500' : brakePct > 35 ? 'bg-amber-400' : 'bg-sky-400'
+              }`}
+              style={{ height: `${brakePct}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="mt-1 flex items-baseline justify-between">
+          <span className="font-display-telemetry font-bold text-sm text-rose-300">
+            {brakeBarPressure} <span className="text-[9px] text-slate-400 font-normal">bar</span>
+          </span>
+          <span className="text-[10px] font-bold text-slate-300">{brakePct}%</span>
+        </div>
+
+        {/* Rotor Thermal Indicator */}
+        <div className="mt-1 pt-1 border-t border-slate-800/90">
+          <div className="flex items-center justify-between text-[9px] text-slate-400">
+            <span>DISC TEMP</span>
+            <span
+              className={`font-bold ${
+                brakeHeatNorm > 0.65
+                  ? 'text-orange-400'
+                  : brakeHeatNorm > 0.35
+                    ? 'text-amber-300'
+                    : 'text-slate-300'
+              }`}
+            >
+              {brakeTempC}°C
+            </span>
+          </div>
+          <div className="mt-0.5 h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-150 ${
+                brakeHeatNorm > 0.65
+                  ? 'bg-gradient-to-r from-amber-500 to-red-500'
+                  : brakeHeatNorm > 0.35
+                    ? 'bg-amber-400'
+                    : 'bg-sky-400/70'
+              }`}
+              style={{ width: `${Math.max(4, Math.round(brakeHeatNorm * 100))}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* CENTER MODULE: Superbike Swept Tachometer, Speedometer, Gear & Lean Horizon */}
+      <div
+        className={`${
+          compact ? 'w-[216px] px-2.5 pt-1.5 pb-2' : 'w-[272px] px-3.5 pt-2 pb-2.5'
+        } rounded-2xl bg-[#060911]/94 border border-slate-600/80 shadow-2xl text-slate-100 tabular-nums`}
+      >
+        {/* Sequential Shift Light LEDs */}
+        <div className="flex items-center justify-center gap-1 mb-0.5">
+          {Array.from({ length: 10 }, (_, idx) => {
+            const threshold = 42 + idx * 5.6;
+            const lit = rpmArcPct >= threshold;
+            const colorClass =
+              idx >= 8
+                ? isShiftFlash
+                  ? 'bg-cyan-300 shadow-[0_0_8px_#67e8f9]'
+                  : lit
+                    ? 'bg-red-500 shadow-[0_0_6px_#ef4444]'
+                    : 'bg-slate-800'
+                : idx >= 5
+                  ? lit
+                    ? 'bg-amber-400 shadow-[0_0_5px_#fbbf24]'
+                    : 'bg-slate-800'
+                  : lit
+                    ? 'bg-emerald-400 shadow-[0_0_5px_#34d399]'
+                    : 'bg-slate-800';
+            return <span key={idx} className={`h-1.5 flex-1 rounded-full transition-colors ${colorClass}`} />;
+          })}
+        </div>
+
+        {/* Swept Analog/Digital Tachometer & Speedometer */}
+        <div className="relative flex flex-col items-center">
+          <svg
+            viewBox="0 0 220 138"
+            className={compact ? 'w-[196px] h-[118px]' : 'w-[244px] h-[142px]'}
+            aria-hidden="true"
+          >
+            {/* Background Track Arc */}
+            <path
+              d="M 45.9 129.0 A 74 74 0 1 1 174.1 129.0"
+              fill="none"
+              stroke="#1e293b"
+              strokeWidth="12"
+              strokeLinecap="round"
+              pathLength="100"
+            />
+            {/* Amber Pre-Redline Band (11k-12.5k => 75.8%..86.2%) */}
+            <path
+              d="M 45.9 129.0 A 74 74 0 1 1 174.1 129.0"
+              fill="none"
+              stroke="#f59e0b"
+              strokeWidth="4"
+              strokeDasharray="10.4 100"
+              strokeDashoffset="-75.8"
+              pathLength="100"
+              opacity="0.7"
+            />
+            {/* Crimson Redline Band (12.5k-14.5k => 86.2%..100%) */}
+            <path
+              d="M 45.9 129.0 A 74 74 0 1 1 174.1 129.0"
+              fill="none"
+              stroke="#ef4444"
+              strokeWidth="5"
+              strokeDasharray="14 100"
+              strokeDashoffset="-86.2"
+              pathLength="100"
+              opacity="0.9"
+            />
+            {/* Live RPM Filled Sweep Arc */}
+            <path
+              d="M 45.9 129.0 A 74 74 0 1 1 174.1 129.0"
+              fill="none"
+              stroke={isRedline ? '#ef4444' : rpmArcPct > 72 ? '#f59e0b' : '#38bdf8'}
+              strokeWidth="10"
+              strokeLinecap="round"
+              strokeDasharray="100"
+              strokeDashoffset={100 - rpmArcPct}
+              pathLength="100"
+            />
+
+            {/* Tick Marks & Labels */}
+            {ticks.map((t) => {
+              const frac = (t * 1000) / maxTachRpm;
+              const ang = ((-210 + frac * 240) * Math.PI) / 180;
+              const x1 = cx + 63 * Math.cos(ang);
+              const y1 = cy + 63 * Math.sin(ang);
+              const x2 = cx + 70 * Math.cos(ang);
+              const y2 = cy + 70 * Math.sin(ang);
+              const lx = cx + 52 * Math.cos(ang);
+              const ly = cy + 52 * Math.sin(ang) + 3;
+              return (
+                <g key={t}>
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={t >= 12 ? '#f87171' : '#94a3b8'}
+                    strokeWidth="2"
+                  />
+                  <text
+                    x={lx}
+                    y={ly}
+                    textAnchor="middle"
+                    fill={t >= 12 ? '#fca5a5' : '#94a3b8'}
+                    fontSize="9"
+                    fontWeight="700"
+                  >
+                    {t}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Sweeping Tachometer Needle */}
+            <line
+              x1={needleTailX}
+              y1={needleTailY}
+              x2={needleTipX}
+              y2={needleTipY}
+              stroke={isRedline ? '#ff3b30' : '#f97316'}
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <circle cx={cx} cy={cy} r="5" fill="#0f172a" stroke="#f97316" strokeWidth="2" />
+          </svg>
+
+          {/* Digital Speedometer + Quickshifter Gear Overlay Centered Inside Arc */}
+          <div className="absolute inset-x-0 top-[34px] flex flex-col items-center pointer-events-none">
+            <div className="text-[9px] font-bold tracking-widest text-slate-400">
+              {rpmK}k RPM
+            </div>
+            <div
+              className={`font-display-telemetry font-extrabold ${
+                compact ? 'text-[34px]' : 'text-[44px]'
+              } leading-none tracking-tight mt-0.5 ${
+                isReverse
+                  ? 'text-rose-400'
+                  : telemetry.isSpeedLimited
+                    ? 'text-amber-400'
+                    : speedRounded >= 240
+                      ? 'text-sky-300'
+                      : 'text-white'
+              }`}
+            >
+              {speedRounded}
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-[10px] font-semibold text-slate-400">km/h</span>
+              <span
+                className={`px-1.5 py-0.2 rounded border font-display-telemetry font-extrabold text-xs ${
+                  telemetry.isParked
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                    : isReverse
+                      ? 'bg-rose-500/20 border-rose-400 text-rose-300'
+                      : 'bg-amber-500/20 border-amber-400/80 text-amber-300'
+                }`}
+              >
+                {gearLabel}
+              </span>
+            </div>
+          </div>
+
+          {/* Bank Angle Artificial Horizon Strip */}
+          <div className="w-full mt-0.5 pt-1 border-t border-slate-800/90 flex items-center justify-between gap-2 text-[10px]">
+            <div className="flex items-center gap-1.5">
+              <div className="relative w-12 h-5 rounded bg-slate-900 border border-slate-700 overflow-hidden flex items-center justify-center">
+                <div
+                  className="w-10 h-[2px] bg-sky-400 transition-transform duration-75"
+                  style={{ transform: `rotate(${-leanClamped}deg)` }}
+                />
+                <span className="absolute w-1.5 h-1.5 rounded-full bg-amber-400" />
+              </div>
+              <span className="font-bold text-sky-300">
+                {leanDir} {absLean}°
+              </span>
+            </div>
+            <span className="text-[9px] text-slate-400">
+              MAX <strong className="text-slate-200">{Math.round(telemetry.maxSpeedKmh)}</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* RIGHT MODULE: Ride-by-Wire Throttle Grip Twist, TPS % & WOT */}
+      <div
+        className={`${
+          compact ? 'w-[122px] p-2' : 'w-[152px] p-2.5'
+        } rounded-2xl bg-[#070b14]/92 border ${
+          isWot
+            ? 'border-amber-400 shadow-[0_0_18px_rgba(251,191,36,0.35)]'
+            : telemetry.throttle > 0.08
+              ? 'border-emerald-400/80 shadow-xl'
+              : 'border-slate-700/85 shadow-xl'
+        } text-slate-100 tabular-nums`}
+      >
+        <div className="flex items-center justify-between text-[9px] font-bold tracking-wider uppercase text-slate-400">
+          <span>THROTTLE</span>
+          <span
+            className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
+              isWot
+                ? 'bg-amber-400 text-slate-950'
+                : telemetry.slipstreamActive
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'bg-slate-800/90 text-slate-500'
+            }`}
+          >
+            {isWot ? 'WOT' : telemetry.slipstreamActive ? 'SLIP' : 'RBW'}
+          </span>
+        </div>
+
+        {/* Interactive Twisting Throttle Grip + Rotary Dial SVG */}
+        <div className="mt-1 flex items-center gap-1.5">
+          {/* Vertical Throttle Power Bar */}
+          <div className="h-[48px] w-2.5 rounded-full bg-slate-900 border border-slate-700 overflow-hidden flex flex-col justify-end p-[1px]">
+            <div
+              className={`w-full rounded-full transition-all duration-75 ${
+                isWot
+                  ? 'bg-amber-400'
+                  : throttlePct > 55
+                    ? 'bg-cyan-400'
+                    : 'bg-emerald-400'
+              }`}
+              style={{ height: `${throttlePct}%` }}
+            />
+          </div>
+
+          <svg
+            viewBox="0 0 116 64"
+            className={`${compact ? 'w-[82px] h-[44px]' : 'w-[104px] h-[54px]'} shrink-0`}
+            aria-hidden="true"
+          >
+            {/* Throttle Tube Mount & Switchgear Housing */}
+            <rect x="4" y="20" width="16" height="24" rx="4" fill="#1e293b" stroke="#64748b" strokeWidth="1.2" />
+            <circle cx="12" cy="27" r="2.5" fill="#ef4444" />
+            <rect x="9" y="34" width="6" height="6" rx="1.5" fill="#475569" />
+
+            {/* Knurled Rubber Throttle Grip Sleeve (knurl texture shifts as rider twists) */}
+            <rect x="20" y="24" width="44" height="16" rx="4" fill="#0f172a" stroke="#475569" strokeWidth="1.3" />
+            {[0, 1, 2, 3, 4].map((idx) => {
+              const yPos = 26 + ((idx * 3.2 + telemetry.throttle * 6.5) % 12);
+              return (
+                <line
+                  key={idx}
+                  x1="24"
+                  y1={yPos}
+                  x2="60"
+                  y2={yPos}
+                  stroke={telemetry.throttle > 0.1 ? '#34d399' : '#334155'}
+                  strokeWidth="1.3"
+                  opacity="0.75"
+                />
+              );
+            })}
+            <rect x="64" y="25" width="6" height="14" rx="2" fill="#94a3b8" />
+
+            {/* End-On Rotary Twist Ring (cx=92, cy=32, r=21) */}
+            <circle cx="92" cy="32" r="21" fill="#0b1220" stroke="#334155" strokeWidth="3" />
+            {/* Twist Arc Sweep from -90deg counter-clockwise */}
+            <path
+              d="M 92 11 A 21 21 0 0 0 71 32"
+              fill="none"
+              stroke={isWot ? '#fbbf24' : '#34d399'}
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              strokeDasharray="100"
+              strokeDashoffset={100 - throttlePct}
+              pathLength="100"
+            />
+            {/* Rotating Grip Index Needle */}
+            <g transform={`rotate(${-throttleDeg} 92 32)`}>
+              <line
+                x1="92"
+                y1="32"
+                x2="92"
+                y2="13"
+                stroke={isWot ? '#fbbf24' : '#38bdf8'}
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              <circle cx="92" cy="32" r="4.5" fill="#cbd5e1" stroke="#0f172a" strokeWidth="1.2" />
+            </g>
+          </svg>
+        </div>
+
+        <div className="mt-1 flex items-baseline justify-between">
+          <span
+            className={`font-display-telemetry font-bold text-sm ${
+              isWot ? 'text-amber-300' : 'text-emerald-300'
+            }`}
+          >
+            {throttlePct}% <span className="text-[9px] text-slate-400 font-normal">TPS</span>
+          </span>
+          <span className="text-[10px] font-bold text-slate-300">{throttleDeg}°</span>
+        </div>
+
+        {/* Tire Grip & Status Footer */}
+        <div className="mt-1 pt-1 border-t border-slate-800/90 flex items-center justify-between text-[9px]">
+          <span className={gripPct < 80 ? 'text-amber-300 font-bold' : 'text-slate-400'}>
+            GRIP {gripPct}%
+          </span>
+          <span
+            className={`font-bold ${
+              telemetry.isSpeedLimited
+                ? 'text-amber-400'
+                : telemetry.activeWeather === ActiveWeather.Rain
+                  ? 'text-sky-300'
+                  : 'text-emerald-300'
+            }`}
+          >
+            {telemetry.isSpeedLimited
+              ? '300 LIMIT'
+              : telemetry.activeWeather === ActiveWeather.Rain
+                ? 'WET MAP'
+                : 'RACE MAP'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const HudOverlay: React.FC<HudOverlayProps> = ({
   telemetry,
   isRunning,
@@ -186,6 +680,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       telemetry.inFreePlaza ||
       telemetry.inMergeLane ||
       telemetry.inIcRamp ||
+      telemetry.inIcLocal ||
       telemetry.inJctRamp ||
       telemetry.inJctBranch ||
       telemetry.isParked ||
@@ -196,26 +691,33 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2 pt-safe pb-safe px-safe">
         {/* Blazing Top Bar: only emergency SA/IC/JCT micro-hint on left + compact speed & exit pill on right */}
         <div className="flex items-start justify-between gap-2">
-          <div>
+          <div className="flex flex-col gap-1">
+            {telemetry.weatherEventKind !== 'none' && telemetry.weatherEventLabelJa && (
+              <div className="rounded-lg bg-[#2a1205]/85 border border-amber-400/75 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 shadow-lg tabular-nums w-fit">
+                {telemetry.weatherEventLabelJa}
+              </div>
+            )}
             {showBlazingExitHint && (
-              <div className="rounded-full bg-[#090f1a]/72 border border-amber-400/70 px-3 py-1 text-[11px] font-bold text-amber-200 shadow-lg backdrop-blur-[2px] tabular-nums">
+              <div className="rounded-full bg-[#090f1a]/88 border border-amber-400/70 px-3 py-1 text-[11px] font-bold text-amber-200 shadow-lg tabular-nums">
                 {telemetry.isParked
                   ? '駐車完了 [P] · 加速/減速長押し(R)で発進'
                   : telemetry.inParkingBay
                     ? '緑枠内！停車で駐車 (+800pts)'
-                    : telemetry.inJctBranch
-                      ? `${telemetry.nextMilestoneName} 連絡道 · 残り ${(telemetry.jctBranchRemainingM / 1000).toFixed(2)}km`
-                      : telemetry.inJctRamp
-                        ? `${telemetry.nextMilestoneName} 高架ランプ走行中`
-                        : telemetry.inMergeLane
-                          ? `${telemetry.nextMilestoneName} 合流 ↗`
-                          : telemetry.inFreePlaza || telemetry.inSaApron
-                            ? `${telemetry.nextMilestoneName} 構内自由走行（緑枠[P] / 出口↑）`
-                            : telemetry.inIcRamp
-                              ? `${telemetry.nextMilestoneName} 出口へ`
-                              : telemetry.nextMilestoneType === 'jct'
-                                ? `↙ ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m ${telemetry.nextMilestoneName} 分岐`
-                                : `↙ ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m ${telemetry.nextMilestoneName}`}
+                    : telemetry.inIcLocal
+                      ? `${telemetry.nextMilestoneName} 一般道 · 残り ${(telemetry.icLocalRemainingM / 1000).toFixed(2)}km`
+                      : telemetry.inJctBranch
+                        ? `${telemetry.nextMilestoneName} 連絡道 · 残り ${(telemetry.jctBranchRemainingM / 1000).toFixed(2)}km`
+                        : telemetry.inJctRamp
+                          ? `${telemetry.nextMilestoneName} 高架ランプ走行中`
+                          : telemetry.inMergeLane
+                            ? `${telemetry.nextMilestoneName} 合流 ↗`
+                            : telemetry.inFreePlaza || telemetry.inSaApron
+                              ? `${telemetry.nextMilestoneName} 構内自由走行（緑枠[P] / 出口↑）`
+                              : telemetry.inIcRamp
+                                ? `${telemetry.nextMilestoneName} 出口へ`
+                                : telemetry.nextMilestoneType === 'jct'
+                                  ? `↙ ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m ${telemetry.nextMilestoneName} 分岐`
+                                  : `↙ ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m ${telemetry.nextMilestoneName}`}
               </div>
             )}
           </div>
@@ -288,7 +790,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               onPointerUp={() => onTouchInput({ left: false })}
               onPointerCancel={() => onTouchInput({ left: false })}
               aria-label="左へステア"
-              className="w-15 h-14 sm:w-16 sm:h-14 portrait:w-16 portrait:h-16 rounded-2xl bg-[#070b12]/35 border border-white/25 backdrop-blur-[2px] active:bg-amber-500 active:text-slate-950 active:border-amber-300 text-white font-bold text-xl shadow-lg touch-none select-none flex items-center justify-center"
+              className="w-15 h-14 sm:w-16 sm:h-14 portrait:w-16 portrait:h-16 rounded-2xl bg-[#070b12]/70 border border-white/25 active:bg-amber-500 active:text-slate-950 active:border-amber-300 text-white font-bold text-xl shadow-lg touch-none select-none flex items-center justify-center"
             >
               ←
             </button>
@@ -301,11 +803,24 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               onPointerUp={() => onTouchInput({ right: false })}
               onPointerCancel={() => onTouchInput({ right: false })}
               aria-label="右へステア"
-              className="w-15 h-14 sm:w-16 sm:h-14 portrait:w-16 portrait:h-16 rounded-2xl bg-[#070b12]/35 border border-white/25 backdrop-blur-[2px] active:bg-amber-500 active:text-slate-950 active:border-amber-300 text-white font-bold text-xl shadow-lg touch-none select-none flex items-center justify-center"
+              className="w-15 h-14 sm:w-16 sm:h-14 portrait:w-16 portrait:h-16 rounded-2xl bg-[#070b12]/70 border border-white/25 active:bg-amber-500 active:text-slate-950 active:border-amber-300 text-white font-bold text-xl shadow-lg touch-none select-none flex items-center justify-center"
             >
               →
             </button>
           </div>
+
+          {isBike && cameraMode === CameraMode.Bumper && (
+            <div className="hidden landscape:flex justify-center">
+              <BikeBumperCockpit
+                telemetry={telemetry}
+                speedRounded={speedRounded}
+                gearDisplay={gearDisplay}
+                isReverse={isReverse}
+                gripPct={gripPct}
+                compact
+              />
+            </div>
+          )}
 
           <div className="pointer-events-auto flex items-end gap-2 touch-none select-none opacity-85">
             <button
@@ -317,7 +832,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               onPointerUp={() => onTouchInput({ hornOrFlash: false })}
               onPointerCancel={() => onTouchInput({ hornOrFlash: false })}
               aria-label="パッシング"
-              className="w-10 h-12 rounded-xl bg-sky-950/35 border border-sky-300/35 backdrop-blur-[2px] active:bg-sky-400 active:text-slate-950 text-sky-100 flex items-center justify-center touch-none select-none shadow-lg"
+              className="w-10 h-12 rounded-xl bg-sky-950/70 border border-sky-300/35 active:bg-sky-400 active:text-slate-950 text-sky-100 flex items-center justify-center touch-none select-none shadow-lg"
             >
               <Zap className="w-4 h-4" />
             </button>
@@ -329,7 +844,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               }}
               onPointerUp={() => onTouchInput({ brake: false })}
               onPointerCancel={() => onTouchInput({ brake: false })}
-              className="w-14 h-13 portrait:w-16 portrait:h-16 rounded-2xl bg-red-950/35 border border-red-400/45 backdrop-blur-[2px] active:bg-red-500 active:text-white text-red-100 text-[11px] font-extrabold touch-none select-none shadow-lg flex items-center justify-center"
+              className="w-14 h-13 portrait:w-16 portrait:h-16 rounded-2xl bg-red-950/70 border border-red-400/45 active:bg-red-500 active:text-white text-red-100 text-[11px] font-extrabold touch-none select-none shadow-lg flex items-center justify-center"
             >
               {isReverse || speedRounded <= 2 ? '減速/R' : '減速'}
             </button>
@@ -341,7 +856,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               }}
               onPointerUp={() => onTouchInput({ throttle: false })}
               onPointerCancel={() => onTouchInput({ throttle: false })}
-              className="w-18 h-16 portrait:w-20 portrait:h-22 rounded-2xl bg-emerald-950/40 border border-emerald-400/55 backdrop-blur-[2px] active:bg-emerald-400 active:text-slate-950 text-emerald-50 text-sm font-extrabold touch-none select-none shadow-lg flex items-center justify-center"
+              className="w-18 h-16 portrait:w-20 portrait:h-22 rounded-2xl bg-emerald-950/75 border border-emerald-400/55 active:bg-emerald-400 active:text-slate-950 text-emerald-50 text-sm font-extrabold touch-none select-none shadow-lg flex items-center justify-center"
             >
               加速
             </button>
@@ -392,6 +907,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       <span className="text-amber-300 font-medium">トンネル</span>
                     </>
                   )}
+                  {telemetry.weatherEventKind !== 'none' && telemetry.weatherEventLabelJa && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-500">·</span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[10px]">
+                        {telemetry.weatherEventLabelJa}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -402,6 +925,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               telemetry.inFreePlaza ||
               telemetry.inMergeLane ||
               telemetry.inIcRamp ||
+              telemetry.inIcLocal ||
               telemetry.inJctRamp ||
               telemetry.inJctBranch ||
               telemetry.isParked ||
@@ -411,15 +935,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 className={`pointer-events-auto rounded-xl px-3 py-2 [@media(max-height:540px)]:px-2.5 [@media(max-height:540px)]:py-1 border-2 shadow-xl max-w-xs [@media(max-height:540px)]:max-w-[260px] tabular-nums ${
                   telemetry.isParked || telemetry.inParkingBay
                     ? 'bg-[#05291c]/95 border-emerald-400 text-white'
-                    : telemetry.inMergeLane
-                      ? 'bg-[#211805]/95 border-amber-400 text-white'
-                      : telemetry.inJctBranch || telemetry.inJctRamp || telemetry.nextMilestoneType === 'jct'
-                        ? 'bg-[#072636]/95 border-cyan-400 text-white'
-                        : telemetry.inIcRamp || telemetry.nextMilestoneType === 'ic'
-                          ? 'bg-[#062e1e]/95 border-amber-400 text-white'
-                          : telemetry.activeFacilityKind === 'pa' || telemetry.nextMilestoneType === 'pa'
-                            ? 'bg-[#06292e]/95 border-teal-400 text-white'
-                            : 'bg-[#08243d]/95 border-sky-400 text-white'
+                    : telemetry.inIcLocal
+                      ? 'bg-[#07291c]/95 border-emerald-400 text-white'
+                      : telemetry.inMergeLane
+                        ? 'bg-[#211805]/95 border-amber-400 text-white'
+                        : telemetry.inJctBranch || telemetry.inJctRamp || telemetry.nextMilestoneType === 'jct'
+                          ? 'bg-[#072636]/95 border-cyan-400 text-white'
+                          : telemetry.inIcRamp || telemetry.nextMilestoneType === 'ic'
+                            ? 'bg-[#062e1e]/95 border-amber-400 text-white'
+                            : telemetry.activeFacilityKind === 'pa' || telemetry.nextMilestoneType === 'pa'
+                              ? 'bg-[#06292e]/95 border-teal-400 text-white'
+                              : 'bg-[#08243d]/95 border-sky-400 text-white'
                 }`}
               >
                 <div className="text-[10px] sm:text-[11px] font-bold tracking-wide text-amber-300">
@@ -427,25 +953,27 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     ? '駐車完了 [P]（アクセルで前進 · 減速長押しでバックR）'
                     : telemetry.inParkingBay
                       ? '空き駐車枠 [P] 内！（減速して停車すると駐車完了 +800pts）'
-                      : telemetry.inJctBranch
-                        ? `JCT連絡道 5.0km 走行中（終点まで あと ${(telemetry.jctBranchRemainingM / 1000).toFixed(2)}km）`
-                        : telemetry.inMergeLane
-                          ? '加速車線走行中（十分に加速して右の本線へ合流 ↗）'
-                          : telemetry.inFreePlaza
-                            ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内自由走行（前後左右＆Rで駐車 / 出口↑へ）`
-                            : telemetry.inSaApron
-                              ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内（緑枠[P]で駐車 / 前方出口ゲートへ）`
-                              : telemetry.inJctRamp
-                                ? 'JCT高架分岐ランプ走行中（直進で5.0km連絡道へ！）'
-                                : telemetry.inIcRamp
-                                  ? 'IC 出口ランプ進入中（4レーン料金所通過でゴール！）'
-                                  : telemetry.nextMilestoneType === 'jct'
-                                    ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で JCT分岐（5km走行可）`
-                                    : telemetry.nextMilestoneType === 'ic'
-                                      ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で IC出口（ゴール可）`
-                                      : telemetry.nextMilestoneType === 'pa'
-                                        ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で PA入口`
-                                        : `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で SA入口`}
+                      : telemetry.inIcLocal
+                        ? `一般道 1.0km 走行中（終点まで あと ${(telemetry.icLocalRemainingM / 1000).toFixed(2)}km）`
+                        : telemetry.inJctBranch
+                          ? `JCT連絡道 5.0km 走行中（終点まで あと ${(telemetry.jctBranchRemainingM / 1000).toFixed(2)}km）`
+                          : telemetry.inMergeLane
+                            ? '加速車線走行中（十分に加速して右の本線へ合流 ↗）'
+                            : telemetry.inFreePlaza
+                              ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内自由走行（前後左右＆Rで駐車 / 出口↑へ）`
+                              : telemetry.inSaApron
+                                ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内（緑枠[P]で駐車 / 前方出口ゲートへ）`
+                                : telemetry.inJctRamp
+                                  ? 'JCT高架分岐ランプ走行中（直進で5.0km連絡道へ！）'
+                                  : telemetry.inIcRamp
+                                    ? 'IC 出口ランプ進入中（料金所通過で一般道1kmへ！）'
+                                    : telemetry.nextMilestoneType === 'jct'
+                                      ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で JCT分岐（5km走行可）`
+                                      : telemetry.nextMilestoneType === 'ic'
+                                        ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で IC出口（一般道1km走行可）`
+                                        : telemetry.nextMilestoneType === 'pa'
+                                          ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で PA入口`
+                                          : `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で SA入口`}
                 </div>
                 <div className="text-xs sm:text-sm font-bold mt-0.5 flex items-center justify-between gap-2">
                   <span>{telemetry.nextMilestoneName}</span>
@@ -453,11 +981,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-extrabold shrink-0">
                       駐車中 P
                     </span>
-                  ) : telemetry.inJctBranch && onExitJctBranch ? (
+                  ) : (telemetry.inJctBranch || telemetry.inIcLocal) && onExitJctBranch ? (
                     <button
                       type="button"
                       onClick={onExitJctBranch}
-                      className="px-2 py-0.5 rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[10px] font-extrabold shrink-0 whitespace-nowrap"
+                      className={`px-2 py-0.5 rounded text-slate-950 text-[10px] font-extrabold shrink-0 whitespace-nowrap ${
+                        telemetry.inIcLocal
+                          ? 'bg-emerald-400 hover:bg-emerald-300'
+                          : 'bg-cyan-400 hover:bg-cyan-300'
+                      }`}
                     >
                       本線に戻る
                     </button>
@@ -475,6 +1007,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     </span>
                   ) : null}
                 </div>
+                {telemetry.inIcLocal && (
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400 transition-all duration-150"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, ((1000 - telemetry.icLocalRemainingM) / 1000) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                )}
                 {telemetry.inJctBranch && (
                   <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                     <div
@@ -682,39 +1224,67 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
           </div>
 
-          {/* Mobile Landscape Bottom-Center: Sleek Single-Line Speedometer Bar (never stacks over pedals!) */}
-          <div className="hidden landscape:flex items-baseline gap-3 bg-[#090f1a]/84 border border-slate-700/80 rounded-xl px-3.5 py-1.5 shadow-xl tabular-nums mb-0.5">
-            <div className="flex items-baseline gap-1">
-              <span
-                className={`font-display-telemetry font-bold text-2xl leading-none ${
-                  isReverse
-                    ? 'text-rose-400'
-                    : telemetry.isSpeedLimited
-                      ? 'text-amber-400'
-                      : speedRounded >= 240
-                        ? 'text-sky-300'
-                        : 'text-white'
+          {/* Mobile Landscape Bottom-Center: Bike Bumper Cockpit OR Sleek Single-Line Speedometer Bar */}
+          {isRunning && isBike && cameraMode === CameraMode.Bumper ? (
+            <div className="hidden landscape:flex justify-center mb-0.5">
+              <BikeBumperCockpit
+                telemetry={telemetry}
+                speedRounded={speedRounded}
+                gearDisplay={gearDisplay}
+                isReverse={isReverse}
+                gripPct={gripPct}
+                compact
+              />
+            </div>
+          ) : (
+            <div className="hidden landscape:flex items-baseline gap-3 bg-[#090f1a]/84 border border-slate-700/80 rounded-xl px-3.5 py-1.5 shadow-xl tabular-nums mb-0.5">
+              <div className="flex items-baseline gap-1">
+                <span
+                  className={`font-display-telemetry font-bold text-2xl leading-none ${
+                    isReverse
+                      ? 'text-rose-400'
+                      : telemetry.isSpeedLimited
+                        ? 'text-amber-400'
+                        : speedRounded >= 240
+                          ? 'text-sky-300'
+                          : 'text-white'
+                  }`}
+                >
+                  {speedRounded}
+                </span>
+                <span className="text-[10px] text-slate-400">km/h</span>
+              </div>
+              <div
+                className={`font-display-telemetry font-bold text-sm ${
+                  telemetry.isParked ? 'text-emerald-400' : isReverse ? 'text-rose-400' : 'text-amber-400'
                 }`}
               >
-                {speedRounded}
-              </span>
-              <span className="text-[10px] text-slate-400">km/h</span>
+                {gearBadgeLabel}
+              </div>
+              <div className="text-[10px] text-slate-300 border-l border-slate-700 pl-2.5">
+                {telemetry.distanceKm.toFixed(1)}km · {telemetry.score.toLocaleString()}pts
+              </div>
             </div>
-            <div
-              className={`font-display-telemetry font-bold text-sm ${
-                telemetry.isParked ? 'text-emerald-400' : isReverse ? 'text-rose-400' : 'text-amber-400'
-              }`}
-            >
-              {gearBadgeLabel}
+          )}
+
+          {/* Mobile Portrait Floating Bike Bumper Cockpit above touch controls */}
+          {isRunning && isBike && cameraMode === CameraMode.Bumper && (
+            <div className="landscape:hidden pointer-events-none fixed bottom-[132px] left-1/2 -translate-x-1/2 z-10">
+              <BikeBumperCockpit
+                telemetry={telemetry}
+                speedRounded={speedRounded}
+                gearDisplay={gearDisplay}
+                isReverse={isReverse}
+                gripPct={gripPct}
+                compact
+              />
             </div>
-            <div className="text-[10px] text-slate-300 border-l border-slate-700 pl-2.5">
-              {telemetry.distanceKm.toFixed(1)}km · {telemetry.score.toLocaleString()}pts
-            </div>
-          </div>
+          )}
 
           {/* Mobile Bottom-Right: Portrait Speedometer + Flash + Brake/Throttle Pedals */}
           <div className="pointer-events-auto flex flex-col items-end gap-2">
-            <div className="landscape:hidden bg-[#090f1a]/88 border border-slate-700/80 rounded-xl px-3 py-1.5 shadow-xl flex items-baseline gap-3">
+            {(!isRunning || !isBike || cameraMode !== CameraMode.Bumper) && (
+              <div className="landscape:hidden bg-[#090f1a]/88 border border-slate-700/80 rounded-xl px-3 py-1.5 shadow-xl flex items-baseline gap-3">
               <div className="flex items-baseline gap-1">
                 <span
                   className={`font-display-telemetry font-bold text-3xl leading-none tabular-nums ${
@@ -731,17 +1301,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
                 <span className="text-[10px] text-slate-400">km/h</span>
               </div>
-              <div className="text-right leading-none">
-                <span className="text-[9px] text-slate-400 mr-1">GEAR</span>
-                <span
-                  className={`font-display-telemetry font-bold text-lg ${
-                    telemetry.isParked ? 'text-emerald-400' : isReverse ? 'text-rose-400' : 'text-amber-400'
-                  }`}
-                >
-                  {gearDisplay}
-                </span>
+                <div className="text-right leading-none">
+                  <span className="text-[9px] text-slate-400 mr-1">GEAR</span>
+                  <span
+                    className={`font-display-telemetry font-bold text-lg ${
+                      telemetry.isParked ? 'text-emerald-400' : isReverse ? 'text-rose-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {gearDisplay}
+                  </span>
+                </div>
               </div>
-            </div>
+            )}
 
             {isRunning && (
               <div className="flex items-end gap-2 touch-none select-none">
@@ -845,8 +1416,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
           </div>
 
-          {/* Bottom-Center: Collapsible Unified Control Dock */}
+          {/* Bottom-Center: Superbike Bumper Cockpit + Collapsible Unified Control Dock */}
           <div className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[94vw]">
+            {isRunning && isBike && cameraMode === CameraMode.Bumper && !showFxPanel && (
+              <div className="mb-2 pointer-events-none">
+                <BikeBumperCockpit
+                  telemetry={telemetry}
+                  speedRounded={speedRounded}
+                  gearDisplay={gearDisplay}
+                  isReverse={isReverse}
+                  gripPct={gripPct}
+                />
+              </div>
+            )}
             {showFxPanel && !dockCollapsed && (
               <div className="mb-2 w-[min(92vw,640px)] max-h-[54vh] overflow-y-auto rounded-xl bg-[#090f1a]/96 border border-slate-700/90 p-3 shadow-2xl space-y-2.5 text-slate-100">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
@@ -1095,90 +1677,92 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             )}
           </div>
 
-          {/* Bottom-Right: GT Digital-Analog Speedometer Cluster */}
-          <div className="pointer-events-auto bg-[#090f1a]/90 border border-slate-700/80 rounded-2xl px-4 py-3 shadow-2xl min-w-[205px]">
-            <div className="flex items-baseline justify-between gap-4">
-              <div className="flex items-baseline gap-1.5">
-                <span
-                  className={`font-display-telemetry font-bold text-4xl sm:text-5xl leading-none tabular-nums ${
-                    isReverse
-                      ? 'text-rose-400'
-                      : telemetry.isSpeedLimited
-                        ? 'text-amber-400'
-                        : speedRounded >= 240
-                          ? 'text-sky-300'
-                          : 'text-white'
-                  }`}
-                >
-                  {speedRounded}
-                </span>
-                <span className="text-xs font-medium text-slate-400">km/h</span>
+          {/* Bottom-Right: GT Digital-Analog Speedometer Cluster (hidden when full Bike Bumper Cockpit is displayed) */}
+          {(!isRunning || !isBike || cameraMode !== CameraMode.Bumper || showFxPanel) && (
+            <div className="pointer-events-auto bg-[#090f1a]/90 border border-slate-700/80 rounded-2xl px-4 py-3 shadow-2xl min-w-[205px]">
+              <div className="flex items-baseline justify-between gap-4">
+                <div className="flex items-baseline gap-1.5">
+                  <span
+                    className={`font-display-telemetry font-bold text-4xl sm:text-5xl leading-none tabular-nums ${
+                      isReverse
+                        ? 'text-rose-400'
+                        : telemetry.isSpeedLimited
+                          ? 'text-amber-400'
+                          : speedRounded >= 240
+                            ? 'text-sky-300'
+                            : 'text-white'
+                    }`}
+                  >
+                    {speedRounded}
+                  </span>
+                  <span className="text-xs font-medium text-slate-400">km/h</span>
+                </div>
+
+                <div className="text-right">
+                  <div className="text-[10px] text-slate-400">GEAR</div>
+                  <div
+                    className={`font-display-telemetry font-bold text-2xl leading-none ${
+                      telemetry.isParked ? 'text-emerald-400' : isReverse ? 'text-rose-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {gearDisplay}
+                  </div>
+                </div>
               </div>
 
-              <div className="text-right">
-                <div className="text-[10px] text-slate-400">GEAR</div>
+              <div className="mt-2.5 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                 <div
-                  className={`font-display-telemetry font-bold text-2xl leading-none ${
-                    telemetry.isParked ? 'text-emerald-400' : isReverse ? 'text-rose-400' : 'text-amber-400'
+                  className={`h-full transition-all duration-75 ${
+                    isReverse ? 'bg-rose-400' : telemetry.isSpeedLimited ? 'bg-amber-400' : 'bg-sky-400'
                   }`}
-                >
-                  {gearDisplay}
+                  style={{ width: `${speedPct}%` }}
+                />
+              </div>
+
+              <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+                <span>{isEv ? `MOTOR ${Math.round(telemetry.rpm)}` : `RPM ${Math.round(telemetry.rpm)}`}</span>
+                <span>
+                  {isEv ? 'EV' : isBike ? 'BIKE' : 'GT'} · 最高 {Math.round(telemetry.maxSpeedKmh)} km/h
+                </span>
+              </div>
+              <div className="mt-1 h-2 w-full rounded bg-slate-800 overflow-hidden flex">
+                <div
+                  className={`h-full transition-all duration-75 ${
+                    isEv
+                      ? 'bg-cyan-400'
+                      : rpmPct > 86
+                        ? 'bg-red-500'
+                        : rpmPct > 65
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400'
+                  }`}
+                  style={{ width: `${rpmPct}%` }}
+                />
+              </div>
+
+              <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
+                <span className={gripPct < 80 ? 'text-amber-300 font-medium' : 'text-slate-300'}>
+                  路面グリップ {gripPct}%
+                </span>
+                <div className="flex items-center gap-2 font-bold">
+                  {telemetry.isParked && <span className="text-emerald-400">PARKED</span>}
+                  {isReverse && <span className="text-rose-400">REVERSE</span>}
+                  {telemetry.slipstreamActive && <span className="text-cyan-300">SLIPSTREAM</span>}
+                  {telemetry.absActive && <span className="text-red-400">ABS</span>}
+                  {telemetry.isSpeedLimited && <span className="text-amber-400">300 LIMIT</span>}
+                  {!telemetry.isParked &&
+                    !isReverse &&
+                    !telemetry.slipstreamActive &&
+                    !telemetry.absActive &&
+                    !telemetry.isSpeedLimited && (
+                      <span className="text-slate-500 font-normal">
+                        {telemetry.activeWeather === ActiveWeather.Rain ? 'ウェット注意' : 'ドライ安定'}
+                      </span>
+                    )}
                 </div>
               </div>
             </div>
-
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className={`h-full transition-all duration-75 ${
-                  isReverse ? 'bg-rose-400' : telemetry.isSpeedLimited ? 'bg-amber-400' : 'bg-sky-400'
-                }`}
-                style={{ width: `${speedPct}%` }}
-              />
-            </div>
-
-            <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-              <span>{isEv ? `MOTOR ${Math.round(telemetry.rpm)}` : `RPM ${Math.round(telemetry.rpm)}`}</span>
-              <span>
-                {isEv ? 'EV' : isBike ? 'BIKE' : 'GT'} · 最高 {Math.round(telemetry.maxSpeedKmh)} km/h
-              </span>
-            </div>
-            <div className="mt-1 h-2 w-full rounded bg-slate-800 overflow-hidden flex">
-              <div
-                className={`h-full transition-all duration-75 ${
-                  isEv
-                    ? 'bg-cyan-400'
-                    : rpmPct > 86
-                      ? 'bg-red-500'
-                      : rpmPct > 65
-                        ? 'bg-amber-400'
-                        : 'bg-emerald-400'
-                }`}
-                style={{ width: `${rpmPct}%` }}
-              />
-            </div>
-
-            <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
-              <span className={gripPct < 80 ? 'text-amber-300 font-medium' : 'text-slate-300'}>
-                路面グリップ {gripPct}%
-              </span>
-              <div className="flex items-center gap-2 font-bold">
-                {telemetry.isParked && <span className="text-emerald-400">PARKED</span>}
-                {isReverse && <span className="text-rose-400">REVERSE</span>}
-                {telemetry.slipstreamActive && <span className="text-cyan-300">SLIPSTREAM</span>}
-                {telemetry.absActive && <span className="text-red-400">ABS</span>}
-                {telemetry.isSpeedLimited && <span className="text-amber-400">300 LIMIT</span>}
-                {!telemetry.isParked &&
-                  !isReverse &&
-                  !telemetry.slipstreamActive &&
-                  !telemetry.absActive &&
-                  !telemetry.isSpeedLimited && (
-                    <span className="text-slate-500 font-normal">
-                      {telemetry.activeWeather === ActiveWeather.Rain ? 'ウェット注意' : 'ドライ安定'}
-                    </span>
-                  )}
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       )}
     </div>

@@ -19,12 +19,14 @@ import {
   TrafficArchetype,
   TrafficDensity,
   VehicleType,
+  WeatherEventKind,
   WeatherMode,
 } from '../types/game';
 import {
   CAR_PAINTS,
   EXPRESSWAY,
   HUMOROUS_SAFETY_TIPS,
+  IC_LOCAL_LENGTH_M,
   IGPU_GRAPHICS_SETTINGS,
   JCT_BRANCH_LENGTH_M,
   LED_BOARD_MESSAGES,
@@ -41,6 +43,8 @@ import {
 import { HighwayAudioEngine } from './audio';
 import {
   getFacilityProfileAt,
+  getIcLocalEndS,
+  getIcLocalStartS,
   getJctBranchEndS,
   getJctBranchStartS,
   getJctCurveLength,
@@ -64,7 +68,7 @@ import {
   PlayerCarRig,
   TrafficCarRig,
 } from './models';
-import { createProceduralTexturePack, ProceduralTexturePack } from './textures';
+import { createProceduralTexturePack, ProceduralTexturePack, updateBikeDashCanvas } from './textures';
 
 interface TrafficVehicle {
   rig: TrafficCarRig;
@@ -588,6 +592,12 @@ export class HighwayEngine {
     lateralOffset: number;
   } | null = null;
   private jctClearTriggeredForS = -9999;
+  private icLocalState: { milestone: RouteMilestone; worldS: number; startS: number } | null = null;
+  private icTollPassedForS = -9999;
+  private smoothThrottle = 0;
+  private smoothBrake = 0;
+  private brakeHeat = 0;
+  private bikeGearClutchTimer = 0;
 
   // Stats
   private distanceM = 0;
@@ -615,6 +625,19 @@ export class HighwayEngine {
   private saRestAwardedId = '';
   private wasInSaApron = false;
   private icClearTriggeredForS = -9999;
+
+  // Sudden Dynamic Weather Events (Guerrilla Rain, Thunderstorm, Dense Fog, Crosswind)
+  private weatherEventKind: WeatherEventKind = 'none';
+  private weatherEventLabelJa = '';
+  private weatherEventTimer = 0;
+  private weatherEventDuration = 32;
+  private weatherEventCooldown = 28;
+  private weatherEventIntensity = 0;
+  private crosswindSign: -1 | 1 = 1;
+  private crosswindForce = 0;
+  private lightningFlash = 0;
+  private lightningNextTimer = 2.4;
+  private bikeDashTimer = 0;
 
   // Camera
   private cameraMode: CameraMode = CameraMode.Chase;
@@ -955,28 +978,34 @@ export class HighwayEngine {
 
   private resetTrafficPositions(baseS = this.playerS, minAheadM = 85): void {
     const preset = TRAFFIC_PRESETS[this.trafficDensity];
+    const inLocal = Boolean(this.icLocalState);
 
     this.sameDirPool.forEach((v, idx) => {
-      if (idx < preset.sameDirCount) {
+      const limit = inLocal ? Math.min(4, preset.sameDirCount) : preset.sameDirCount;
+      if (idx < limit) {
         const spec = TRAFFIC_SPECS[v.archetype];
-        const lane = spec.preferredLanes[idx % spec.preferredLanes.length];
-        let candidateS = baseS + minAheadM + idx * (560 / preset.sameDirCount) + (Math.random() - 0.5) * 14;
-        for (let attempt = 0; attempt < 8; attempt++) {
-          const conflict = this.sameDirPool.some(
-            (other, j) =>
-              j < idx &&
-              other.active &&
-              other.currentLane === lane &&
-              Math.abs(other.s - candidateS) < 52,
-          );
-          if (!conflict) break;
-          candidateS += 56;
+        const lane = inLocal ? 0 : spec.preferredLanes[idx % spec.preferredLanes.length];
+        let candidateS = inLocal
+          ? baseS + 95 + idx * 145 + (Math.random() - 0.5) * 20
+          : baseS + minAheadM + idx * (560 / preset.sameDirCount) + (Math.random() - 0.5) * 14;
+        if (!inLocal) {
+          for (let attempt = 0; attempt < 8; attempt++) {
+            const conflict = this.sameDirPool.some(
+              (other, j) =>
+                j < idx &&
+                other.active &&
+                other.currentLane === lane &&
+                Math.abs(other.s - candidateS) < 52,
+            );
+            if (!conflict) break;
+            candidateS += 56;
+          }
         }
-        const cruiseKmh = this.sampleTrafficCruiseKmh(v.archetype, candidateS);
+        const cruiseKmh = inLocal ? 46 + Math.random() * 12 : this.sampleTrafficCruiseKmh(v.archetype, candidateS);
         v.active = true;
         v.currentLane = lane;
         v.targetLane = lane;
-        v.laneOffset = EXPRESSWAY.LANE_CENTERS[lane];
+        v.laneOffset = inLocal ? -3.0 : EXPRESSWAY.LANE_CENTERS[lane];
         v.s = candidateS;
         v.cruiseSpeedMs = cruiseKmh / 3.6;
         v.speedMs = v.cruiseSpeedMs;
@@ -1004,26 +1033,33 @@ export class HighwayEngine {
     });
 
     this.oncomingPool.forEach((v, idx) => {
-      if (idx < preset.oncomingCount) {
-        const lane = idx % 3;
-        let candidateS = baseS + Math.max(100, minAheadM) + idx * (620 / preset.oncomingCount);
-        for (let attempt = 0; attempt < 8; attempt++) {
-          const conflict = this.oncomingPool.some(
-            (other, j) =>
-              j < idx &&
-              other.active &&
-              other.currentLane === lane &&
-              Math.abs(other.s - candidateS) < 55,
-          );
-          if (!conflict) break;
-          candidateS += 58;
+      const limit = inLocal ? Math.min(4, preset.oncomingCount) : preset.oncomingCount;
+      if (idx < limit) {
+        const lane = inLocal ? 0 : idx % 3;
+        let candidateS = inLocal
+          ? baseS + 140 + idx * 170
+          : baseS + Math.max(100, minAheadM) + idx * (620 / preset.oncomingCount);
+        if (!inLocal) {
+          for (let attempt = 0; attempt < 8; attempt++) {
+            const conflict = this.oncomingPool.some(
+              (other, j) =>
+                j < idx &&
+                other.active &&
+                other.currentLane === lane &&
+                Math.abs(other.s - candidateS) < 55,
+            );
+            if (!conflict) break;
+            candidateS += 58;
+          }
         }
         v.active = true;
         v.currentLane = lane;
         v.targetLane = lane;
-        v.laneOffset = EXPRESSWAY.ONCOMING_LANE_CENTERS[lane];
+        v.laneOffset = inLocal ? 2.45 : EXPRESSWAY.ONCOMING_LANE_CENTERS[lane];
         v.s = candidateS;
-        v.cruiseSpeedMs = (lane === 0 ? 86 : 112 + Math.random() * 10) / 3.6;
+        v.cruiseSpeedMs = inLocal
+          ? (45 + Math.random() * 12) / 3.6
+          : (lane === 0 ? 86 : 112 + Math.random() * 10) / 3.6;
         v.speedMs = v.cruiseSpeedMs;
         v.rig.root.visible = true;
       } else {
@@ -1237,6 +1273,12 @@ export class HighwayEngine {
     this.saParkAwardedId = '';
     this.jctState = null;
     this.jctClearTriggeredForS = -9999;
+    this.icLocalState = null;
+    this.icTollPassedForS = -9999;
+    this.smoothThrottle = 0;
+    this.smoothBrake = 0;
+    this.brakeHeat = 0;
+    this.bikeGearClutchTimer = 0;
     this.distanceM = 0;
     this.maxSpeedKmh = 120;
     this.overtakeCount = 0;
@@ -1261,21 +1303,38 @@ export class HighwayEngine {
     this.saRestAwardedId = '';
     this.wasInSaApron = false;
     this.icClearTriggeredForS = -9999;
+    this.weatherEventKind = 'none';
+    this.weatherEventLabelJa = '';
+    this.weatherEventTimer = 0;
+    this.weatherEventDuration = 32;
+    this.weatherEventCooldown = 26 + Math.random() * 18;
+    this.weatherEventIntensity = 0;
+    this.crosswindForce = 0;
+    this.lightningFlash = 0;
+    this.lightningNextTimer = 2.4;
+    this.bikeDashTimer = 0;
     this.attractS = 40;
     this.camInitialized = false;
     this.resetTrafficPositions(this.attractMode ? this.attractS : this.playerS);
     this.pushSafetyBanner({
       title: '【走行スタート】海老名南JCT(KP0.0) 〜 豊田東JCT(KP253.2)',
-      body: '全33施設を実距離で再現！GTカー・EV・バイクそれぞれの加速特性とSA/PA構内自由走行・5km JCT連絡道を楽しめます。',
+      body: '全33施設を実距離で再現！GTカー・EV・バイクそれぞれの加速特性とSA/PA構内自由走行・5km JCT連絡道・IC一般道1km走行を楽しめます。',
       tone: 'info',
     });
   }
 
   public exitJctBranchToMainline(): void {
-    if (!this.jctState) return;
-    this.world.setJctBranch(null);
-    this.playerS = this.jctState.worldS + 135;
-    this.jctState = null;
+    if (this.icLocalState) {
+      this.world.setIcLocalBranch(null);
+      this.playerS = this.icLocalState.worldS + 275;
+      this.icLocalState = null;
+    } else if (this.jctState) {
+      this.world.setJctBranch(null);
+      this.playerS = this.jctState.worldS + 135;
+      this.jctState = null;
+    } else {
+      return;
+    }
     this.playerLaneOffset = -3.75;
     this.playerLatVel = 0;
     this.playerRelYaw = 0;
@@ -1303,11 +1362,16 @@ export class HighwayEngine {
   }
 
   public resumeAfterIcClear(): void {
-    this.world.setJctBranch(null);
-    if (this.jctState) {
+    if (this.icLocalState) {
+      this.world.setIcLocalBranch(null);
+      this.playerS = this.icLocalState.worldS + 275;
+      this.icLocalState = null;
+    } else if (this.jctState) {
+      this.world.setJctBranch(null);
       this.playerS = this.jctState.worldS + 135;
       this.jctState = null;
     } else {
+      this.world.setJctBranch(null);
       this.playerS += 95;
     }
     this.playerLaneOffset = -3.75;
@@ -1454,6 +1518,25 @@ export class HighwayEngine {
           physInfo = this.stepPlayerPhysics(subDt);
           this.stepTraffic(subDt, this.playerS, true);
         }
+        if (this.vehicleType === 'bike') {
+          this.bikeDashTimer += frameDt;
+          if (this.bikeDashTimer >= 0.045) {
+            this.bikeDashTimer = 0;
+            updateBikeDashCanvas(
+              this.textures.bikeDashCanvas,
+              this.textures.bikeDashTexture,
+              {
+                speedKmh: Math.abs(this.playerSpeedMs) * 3.6,
+                rpm: this.playerRpm,
+                gear: this.isParked ? 0 : this.playerGear,
+                leanDeg: -THREE.MathUtils.radToDeg(this.playerRoll),
+                throttle: this.smoothThrottle,
+                brake: this.smoothBrake,
+                weatherWarning: this.weatherEventLabelJa || (isTunnelAt(this.playerS) ? 'TUNNEL' : undefined),
+              },
+            );
+          }
+        }
         this.emitTelemetry(frameDt, physInfo);
       }
       this.updateCamera(frameDt);
@@ -1482,6 +1565,7 @@ export class HighwayEngine {
         rainAmount: 0,
         tireSlip: 0,
         inTunnel: false,
+        windGust: 0,
       });
       this.emitTelemetry(frameDt, { slipstream: false, tireSlip: 0, absActive: false });
       worldCenterS = this.attractS;
@@ -1500,6 +1584,7 @@ export class HighwayEngine {
         rainAmount: 0,
         tireSlip: 0,
         inTunnel: false,
+        windGust: 0,
       });
       this.emitTelemetry(frameDt, { slipstream: false, tireSlip: 0, absActive: false });
       worldCenterS =
@@ -1516,7 +1601,21 @@ export class HighwayEngine {
         : this.activeWeather === ActiveWeather.Sunset
           ? 0.8
           : 0.0;
-    const fujiOpacity = baseFuji * (1 - this.curTunnelBlend * 0.9);
+    const fujiOpacity =
+      baseFuji *
+      (1 - this.curTunnelBlend * 0.9) *
+      (1 - Math.min(0.95, this.weatherEventIntensity * 0.95));
+
+    const poseNow =
+      this.jctState?.phase === 'viaduct'
+        ? sampleJctOverpassWorld(this.jctState.worldS, this.jctState.t, this.jctState.lateralOffset)
+        : null;
+    const worldCarYaw = poseNow
+      ? poseNow.yaw + this.playerRelYaw
+      : -Math.atan2(roadCenterDX(worldCenterS), 1) + (this.attractMode && !this.running ? 0 : this.playerRelYaw);
+    const worldCarPitch = poseNow
+      ? poseNow.pitch
+      : Math.atan(getSurfaceSlopeAt(worldCenterS, this.attractMode && !this.running ? 0 : this.playerLaneOffset));
 
     const fx = this.graphicsSettings;
     this.world.update(
@@ -1531,7 +1630,7 @@ export class HighwayEngine {
         asphaltRoughness: this.curAsphaltRoughness,
         asphaltEnvIntensity: this.curAsphaltEnv,
         fujiOpacity,
-        fogColorHex: wCfg.fogColor,
+        fogColorHex: this.curFogColor.getHex(),
         skyZenith: this.curSkyZenith,
         skyHorizon: this.curSkyHorizon,
         sunColor: this.curSunColor,
@@ -1540,6 +1639,12 @@ export class HighwayEngine {
         tunnelBlend: this.curTunnelBlend,
       },
       LED_BOARD_MESSAGES,
+      {
+        carYaw: worldCarYaw,
+        carPitch: worldCarPitch,
+        crosswindNorm: this.running ? THREE.MathUtils.clamp(this.crosswindForce / 4.2, -1, 1) : 0,
+        lightningFlash: this.lightningFlash,
+      },
     );
 
     // Dynamic Real-Time PMREM Environment Reflection Re-bake (faster cadence on discrete GPU, smooth on iGPU)
@@ -1641,6 +1746,101 @@ export class HighwayEngine {
     const inTunnel = isTunnelAt(refS);
     this.curTunnelBlend = THREE.MathUtils.damp(this.curTunnelBlend, inTunnel ? 1 : 0, 5.5, dt);
 
+    // Sudden Random Weather Events (ゲリラ豪雨 / 突発的雷雨 / 局地濃霧 / 横風警報)
+    if (this.running && advanceAutoTimer) {
+      this.lightningFlash *= Math.exp(-9.0 * dt);
+      if (this.weatherEventKind === 'none') {
+        this.weatherEventCooldown -= dt;
+        if (this.weatherEventCooldown <= 0 && !inTunnel && !this.isParked && !this.inFreePlaza) {
+          const pool: WeatherEventKind[] = ['guerrilla_rain', 'thunderstorm', 'dense_fog', 'crosswind'];
+          const picked = pool[Math.floor(Math.random() * pool.length)];
+          this.weatherEventKind = picked;
+          this.weatherEventTimer = 0;
+          this.crosswindSign = Math.random() < 0.5 ? -1 : 1;
+          this.lightningNextTimer = 1.4 + Math.random() * 2.2;
+
+          if (picked === 'guerrilla_rain') {
+            this.weatherEventDuration = 28 + Math.random() * 10;
+            this.weatherEventLabelJa = '突発気象: ゲリラ豪雨';
+            this.pushSafetyBanner({
+              title: '【突発気象警報：ゲリラ豪雨発生！】',
+              body: '前方に猛烈な積乱雲と集中豪雨！急激な視界悪化と路面グリップ低下（ハイドロプレーニング）に注意！',
+              tone: 'warning',
+            });
+          } else if (picked === 'thunderstorm') {
+            this.weatherEventDuration = 30 + Math.random() * 10;
+            this.weatherEventLabelJa = '突発気象: 突発的雷雨';
+            this.pushSafetyBanner({
+              title: '【突発気象警報：雷雨・突風接近！】',
+              body: '激しい雷鳴と豪雨・横風が発生中！トンネル内は安全ですが、屋外区間のブレーキとステア操作は慎重に！',
+              tone: 'warning',
+            });
+          } else if (picked === 'dense_fog') {
+            this.weatherEventDuration = 24 + Math.random() * 10;
+            this.weatherEventLabelJa = '突発気象: 局地濃霧';
+            this.pushSafetyBanner({
+              title: '【突発気象警報：局地濃霧発生！】',
+              body: '新東名の山間部特有の濃霧が急発生！視界が急低下しています。前走車のテールランプに集中してください！',
+              tone: 'warning',
+            });
+          } else {
+            this.weatherEventDuration = 22 + Math.random() * 10;
+            this.weatherEventLabelJa = `突風注意: 横風 (${this.crosswindSign < 0 ? '右→左' : '左→右'})`;
+            this.pushSafetyBanner({
+              title: '【突発気象警報：強風・横風注意！】',
+              body: '高架橋・切通し区間で強い横風が吹き付けています！ステア修正で車線をキープしてください！',
+              tone: 'warning',
+            });
+          }
+          this.audio.playChime('alert');
+        }
+      } else {
+        this.weatherEventTimer += dt;
+        const tEv = this.weatherEventTimer;
+        const durEv = this.weatherEventDuration;
+        if (tEv >= durEv) {
+          this.weatherEventKind = 'none';
+          this.weatherEventLabelJa = '';
+          this.weatherEventIntensity = 0;
+          this.crosswindForce = 0;
+          this.weatherEventCooldown = 36 + Math.random() * 26;
+          this.pushSafetyBanner({
+            title: '【気象回復】突発気象が通過しました',
+            body: '視界・路面状況が徐々に回復しています。引き続き安全・快適なクルーズをお楽しみください。',
+            tone: 'info',
+          });
+        } else {
+          const rampIn = THREE.MathUtils.clamp(tEv / 4.0, 0, 1);
+          const rampOut = THREE.MathUtils.clamp((durEv - tEv) / 6.0, 0, 1);
+          const envIn = rampIn * rampIn * (3 - 2 * rampIn);
+          const envOut = rampOut * rampOut * (3 - 2 * rampOut);
+          this.weatherEventIntensity = Math.min(envIn, envOut);
+
+          if (this.weatherEventKind === 'thunderstorm' && !inTunnel) {
+            this.lightningNextTimer -= dt;
+            if (this.lightningNextTimer <= 0) {
+              this.lightningNextTimer = 2.2 + Math.random() * 4.2;
+              this.lightningFlash = 0.85 + Math.random() * 0.45;
+              this.audio.playThunder(0.65 + Math.random() * 0.35);
+            }
+          }
+        }
+      }
+    }
+
+    const evInt = this.weatherEventIntensity;
+    const isStormRain = this.weatherEventKind === 'guerrilla_rain' || this.weatherEventKind === 'thunderstorm';
+    const isDenseFog = this.weatherEventKind === 'dense_fog';
+    const isCrosswind = this.weatherEventKind === 'crosswind' || this.weatherEventKind === 'thunderstorm';
+
+    const targetCrosswind = isCrosswind && !inTunnel
+      ? this.crosswindSign *
+        (this.weatherEventKind === 'crosswind' ? 4.1 : 2.15) *
+        evInt *
+        (0.82 + 0.18 * Math.sin(performance.now() * 0.0024))
+      : 0;
+    this.crosswindForce = THREE.MathUtils.damp(this.crosswindForce, targetCrosswind, 4.5, dt);
+
     // Gradual, natural weather & time-of-day transition (never sudden/jarring)
     const k = this.weatherMode === WeatherMode.Auto ? 0.14 : 0.35;
     this._targetSky.setHex(cfg.skyColor);
@@ -1651,38 +1851,67 @@ export class HighwayEngine {
     this._targetHemiSky.setHex(cfg.hemiSky);
     this._targetHemiGround.setHex(cfg.hemiGround);
 
-    const alpha = 1 - Math.exp(-k * dt);
-    this.curSkyColor.lerp(this._targetSky, alpha);
-    this.curSkyZenith.lerp(this._targetZenith, alpha);
-    this.curSkyHorizon.lerp(this._targetHorizon, alpha);
-    this.curFogColor.lerp(this._targetFog, alpha);
-    this.curSunColor.lerp(this._targetSun, alpha);
-    this.curHemiSky.lerp(this._targetHemiSky, alpha);
-    this.curHemiGround.lerp(this._targetHemiGround, alpha);
+    if (isStormRain && evInt > 0.01) {
+      this._targetSky.lerp(new THREE.Color(0x1f2b38), evInt * 0.78);
+      this._targetZenith.lerp(new THREE.Color(0x16202c), evInt * 0.82);
+      this._targetHorizon.lerp(new THREE.Color(0x475569), evInt * 0.76);
+      this._targetFog.lerp(new THREE.Color(0x475569), evInt * 0.8);
+      this._targetSun.lerp(new THREE.Color(0x64748b), evInt * 0.7);
+    } else if (isDenseFog && evInt > 0.01) {
+      this._targetSky.lerp(new THREE.Color(0x9aa5b1), evInt * 0.85);
+      this._targetZenith.lerp(new THREE.Color(0x8894a2), evInt * 0.85);
+      this._targetHorizon.lerp(new THREE.Color(0xc2cbd4), evInt * 0.9);
+      this._targetFog.lerp(new THREE.Color(0xc2cbd4), evInt * 0.92);
+    }
 
-    this.curFogDensity = THREE.MathUtils.damp(this.curFogDensity, cfg.fogDensity, k, dt);
-    this.curSunIntensity = THREE.MathUtils.damp(this.curSunIntensity, cfg.sunIntensity, k, dt);
+    const alpha = 1 - Math.exp(-k * dt);
+    const evBlend = evInt > 0.02 ? Math.max(alpha, 1 - Math.exp(-1.4 * dt)) : alpha;
+    this.curSkyColor.lerp(this._targetSky, evBlend);
+    this.curSkyZenith.lerp(this._targetZenith, evBlend);
+    this.curSkyHorizon.lerp(this._targetHorizon, evBlend);
+    this.curFogColor.lerp(this._targetFog, evBlend);
+    this.curSunColor.lerp(this._targetSun, evBlend);
+    this.curHemiSky.lerp(this._targetHemiSky, evBlend);
+    this.curHemiGround.lerp(this._targetHemiGround, evBlend);
+
+    const targetRain = Math.min(1.55, cfg.rainIntensity + (isStormRain ? (this.weatherEventKind === 'guerrilla_rain' ? 0.98 : 0.9) * evInt : 0));
+    const targetFogDensity =
+      cfg.fogDensity +
+      (isDenseFog ? 0.0108 * evInt : isStormRain ? 0.0024 * evInt : 0);
+    const targetLamp = Math.max(cfg.lampIntensity, isStormRain || isDenseFog ? 0.82 * evInt : 0);
+    const targetRoughness = THREE.MathUtils.lerp(cfg.asphaltRoughness, 0.22, isStormRain ? evInt * 0.85 : 0);
+    const targetEnv = THREE.MathUtils.lerp(cfg.asphaltEnvIntensity, 1.18, isStormRain ? evInt * 0.85 : 0);
+
+    this.curFogDensity = THREE.MathUtils.damp(this.curFogDensity, targetFogDensity, isDenseFog || isStormRain ? 1.4 : k, dt);
+    this.curSunIntensity = THREE.MathUtils.damp(this.curSunIntensity, cfg.sunIntensity * (1 - (isStormRain ? evInt * 0.65 : isDenseFog ? evInt * 0.45 : 0)), k, dt);
     this.curSunElevation = THREE.MathUtils.damp(this.curSunElevation, cfg.sunElevation, k, dt);
     this.curHemiIntensity = THREE.MathUtils.damp(this.curHemiIntensity, cfg.hemiIntensity, k, dt);
-    this.curAsphaltRoughness = THREE.MathUtils.damp(this.curAsphaltRoughness, cfg.asphaltRoughness, k, dt);
-    this.curAsphaltEnv = THREE.MathUtils.damp(this.curAsphaltEnv, cfg.asphaltEnvIntensity, k, dt);
-    this.curLampIntensity = THREE.MathUtils.damp(this.curLampIntensity, cfg.lampIntensity, k, dt);
-    this.curRainAmount = THREE.MathUtils.damp(this.curRainAmount, cfg.rainIntensity, k, dt);
+    this.curAsphaltRoughness = THREE.MathUtils.damp(this.curAsphaltRoughness, targetRoughness, 1.4, dt);
+    this.curAsphaltEnv = THREE.MathUtils.damp(this.curAsphaltEnv, targetEnv, 1.4, dt);
+    this.curLampIntensity = THREE.MathUtils.damp(this.curLampIntensity, targetLamp, 1.4, dt);
+    this.curRainAmount = THREE.MathUtils.damp(this.curRainAmount, targetRain, isStormRain ? 1.8 : k, dt);
     this.curBloomStrength = THREE.MathUtils.damp(this.curBloomStrength, cfg.bloomStrength, k, dt);
-    this.curExposure = THREE.MathUtils.damp(this.curExposure, cfg.exposure, k, dt);
-    this.curStarIntensity = THREE.MathUtils.damp(this.curStarIntensity, cfg.starIntensity, k, dt);
+    this.curExposure = THREE.MathUtils.damp(this.curExposure, cfg.exposure * (1 - (isStormRain ? evInt * 0.12 : 0)), k, dt);
+    this.curStarIntensity = THREE.MathUtils.damp(this.curStarIntensity, cfg.starIntensity * (1 - evInt * 0.85), k, dt);
 
     const tunnelDarken = 1 - this.curTunnelBlend * 0.72;
+    const flashBoost = this.lightningFlash * (1 - this.curTunnelBlend);
     (this.scene.background as THREE.Color).copy(this.curSkyColor).multiplyScalar(1 - this.curTunnelBlend * 0.85);
+    if (flashBoost > 0.01) {
+      (this.scene.background as THREE.Color).lerp(new THREE.Color(0xdbeafe), Math.min(0.75, flashBoost * 0.65));
+    }
     this.fog.color.copy(this.curFogColor).multiplyScalar(1 - this.curTunnelBlend * 0.68);
     this.fog.density = Math.max(this.curFogDensity, this.curTunnelBlend * 0.0045);
 
     this.sunLight.color.copy(this.curSunColor);
-    this.sunLight.intensity = this.curSunIntensity * tunnelDarken;
+    if (flashBoost > 0.01) {
+      this.sunLight.color.lerp(new THREE.Color(0xe0f2fe), Math.min(0.9, flashBoost));
+    }
+    this.sunLight.intensity = this.curSunIntensity * tunnelDarken + flashBoost * 4.6;
     this.hemiLight.color.copy(this.curHemiSky);
     this.hemiLight.groundColor.copy(this.curHemiGround);
-    this.hemiLight.intensity = this.curHemiIntensity * (1 - this.curTunnelBlend * 0.35);
-    this.renderer.toneMappingExposure = this.curExposure;
+    this.hemiLight.intensity = this.curHemiIntensity * (1 - this.curTunnelBlend * 0.35) + flashBoost * 1.4;
+    this.renderer.toneMappingExposure = this.curExposure + flashBoost * 0.25;
 
     const alignSun = !this.isSoftwareGl && (this.graphicsSettings.shadows || this.graphicsSettings.godRays);
     const useDynamicLights = !this.isSoftwareGl && this.graphicsSettings.headlightSpots;
@@ -1768,11 +1997,17 @@ export class HighwayEngine {
     const wCfg = WEATHER_CONFIG[this.activeWeather];
     const inViaduct = this.jctState?.phase === 'viaduct';
     const inJctHighway = this.jctState?.phase === 'highway';
-    const inTunnel = !inViaduct && isTunnelAt(this.playerS);
-    const roadFriction = inTunnel ? 1.02 : wCfg.roadFriction;
+    const inLocalRoad = Boolean(this.icLocalState);
+    const inTunnel = !inViaduct && !inLocalRoad && isTunnelAt(this.playerS);
+    const stormGripPenalty = Math.max(0, this.curRainAmount - 0.65) * 0.16;
+    const roadFriction = inTunnel ? 1.02 : Math.max(0.56, wCfg.roadFriction - stormGripPenalty);
 
     const throttle = this.input.throttle ? 1 : 0;
     const brake = this.input.brake ? 1 : 0;
+    this.smoothThrottle = THREE.MathUtils.damp(this.smoothThrottle, throttle, throttle > this.smoothThrottle ? 16 : 11, dt);
+    this.smoothBrake = THREE.MathUtils.damp(this.smoothBrake, brake, brake > this.smoothBrake ? 18 : 13, dt);
+    if (this.bikeGearClutchTimer > 0) this.bikeGearClutchTimer = Math.max(0, this.bikeGearClutchTimer - dt);
+
     const digitalSteer = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
     const steerInput = digitalSteer !== 0 ? digitalSteer : (this.analogSteer ?? 0);
 
@@ -1788,7 +2023,7 @@ export class HighwayEngine {
       }
     }
 
-    const preOffBounds = !this.jctState ? getOffMainlineBounds(this.playerS, this.playerLaneOffset) : null;
+    const preOffBounds = !this.jctState && !this.icLocalState ? getOffMainlineBounds(this.playerS, this.playerLaneOffset) : null;
 
     // SA/PA Designated Bay Parking Check (works in any 360° orientation!)
     if (
@@ -1937,6 +2172,9 @@ export class HighwayEngine {
         } else if (targetRpm <= spec.SHIFT_DOWN_RPM && this.playerGear > 1) {
           this.playerGear--;
         }
+        if (this.playerGear !== prevGear && isBike) {
+          this.bikeGearClutchTimer = 0.16;
+        }
         if (this.playerGear > prevGear) {
           if (!isBike) {
             this.shiftCutTimer = 0.085;
@@ -2010,6 +2248,10 @@ export class HighwayEngine {
     const curAbsKmh = absSpeedMs * 3.6;
     if (curKmh > this.maxSpeedKmh) this.maxSpeedKmh = curKmh;
 
+    const heatGain = brake * THREE.MathUtils.clamp(curAbsKmh / 240, 0, 1.35) * 1.15;
+    const coolingRate = 0.14 + (curAbsKmh / 300) * 0.45;
+    this.brakeHeat = THREE.MathUtils.clamp(this.brakeHeat + (heatGain - this.brakeHeat * coolingRate) * dt, 0, 1);
+
     this.distanceM += absSpeedMs * dt;
 
     if (!this.hit300Triggered && curKmh >= 298.5) {
@@ -2055,7 +2297,7 @@ export class HighwayEngine {
     const combinedGrip = (isBike ? 1.0 : Math.sqrt(Math.max(0.28, 1 - 0.52 * brake * brake))) * gripAfterCrash;
 
     // Check SA/PA Plaza Free-Roam entry
-    if (!this.jctState && !this.inFreePlaza) {
+    if (!this.jctState && !this.icLocalState && !this.inFreePlaza) {
       const prof = getFacilityProfileAt(this.playerS);
       if (prof.isPlaza && this.playerLaneOffset < prof.islandLeftX - 0.6) {
         this.inFreePlaza = true;
@@ -2071,7 +2313,8 @@ export class HighwayEngine {
         : THREE.MathUtils.lerp(1.0, 0.56, THREE.MathUtils.clamp((curAbsKmh - 60) / 240, 0, 1));
       const maxLatSpeed =
         (isBike ? 10.2 : 6.8) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * highSpeedStab * combinedGrip;
-      const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed;
+      const gustLatVel = !inTunnel && absSpeedMs > 4 ? this.crosswindForce * 0.42 : 0;
+      const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed + gustLatVel;
       const latGripLambda =
         absSpeedMs < 0.25
           ? isBike
@@ -2197,7 +2440,8 @@ export class HighwayEngine {
         : THREE.MathUtils.lerp(1.0, 0.56, THREE.MathUtils.clamp((curAbsKmh - 60) / 240, 0, 1));
       const maxLatSpeed =
         (isBike ? 10.2 : 6.8) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * highSpeedStab * combinedGrip;
-      const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed;
+      const gustLatVel = !inTunnel && absSpeedMs > 4 ? this.crosswindForce * 0.42 : 0;
+      const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed + gustLatVel;
 
       const dsStep = 2.0;
       const dx1 = roadCenterDX(this.playerS);
@@ -2223,11 +2467,49 @@ export class HighwayEngine {
         this.playerLatVel = 0;
       }
 
-      const minBranchS = inJctHighway ? getJctBranchStartS() + 0.5 : 5;
+      const minBranchS = inJctHighway
+        ? getJctBranchStartS() + 0.5
+        : inLocalRoad
+          ? getIcLocalStartS() + 0.5
+          : 5;
       this.playerS = Math.max(minBranchS, this.playerS + this.playerSpeedMs * dt);
       this.playerLaneOffset += this.playerLatVel * dt;
 
-      if (inJctHighway && this.jctState) {
+      if (inLocalRoad && this.icLocalState) {
+        // Drivable 1.0km Japanese Local General Road (2-lane + sidewalks) after exiting IC toll plaza
+        const leftBound = -5.45 + spec.HALF_WIDTH_M;
+        const rightBound = 4.95 - spec.HALF_WIDTH_M;
+
+        if (this.playerLaneOffset < leftBound) {
+          this.playerLaneOffset = leftBound;
+          this.handleBarrierCollision(-1, dt, true);
+        } else if (this.playerLaneOffset > rightBound) {
+          this.playerLaneOffset = rightBound;
+          this.handleBarrierCollision(1, dt, true);
+        }
+
+        if (
+          this.playerS >= getIcLocalEndS() &&
+          Math.abs(this.icLocalState.worldS - this.icClearTriggeredForS) > 300
+        ) {
+          this.icClearTriggeredForS = this.icLocalState.worldS;
+          const m = this.icLocalState.milestone;
+          this.score += 1500;
+          this.audio.playChime('nearMiss');
+          this.running = false;
+          this.onIcExitClear?.({
+            kind: 'ic',
+            icName: m.nameJa,
+            branchName: m.branchNameJa,
+            distanceKm: this.distanceM / 1000,
+            maxSpeedKmh: this.maxSpeedKmh,
+            overtakeCount: this.overtakeCount,
+            nearMissCount: this.nearMissCount,
+            score: this.score,
+            icLocalCompleted: true,
+          });
+        }
+      } else if (inJctHighway && this.jctState) {
         // Phase 2: 5,000m Drivable JCT Branch Expressway
         const leftBound = -8.375 + spec.HALF_WIDTH_M + 0.35;
         const rightBound = 7.325 - spec.HALF_WIDTH_M - 0.35;
@@ -2354,21 +2636,42 @@ export class HighwayEngine {
           });
         }
 
-        // IC Exit 4-Lane Toll Gate Clear Check
-        if (inIcRamp && activeIc && icDs >= 42 && Math.abs(this.playerS - this.icClearTriggeredForS) > 300) {
-          this.icClearTriggeredForS = this.playerS;
-          this.score += 1500;
+        // IC Exit 4-Lane Toll Gate Pass -> Seamless Entry into 1.0km Local General Road
+        if (inIcRamp && activeIc && icDs >= 42 && Math.abs(this.playerS - this.icTollPassedForS) > 300) {
+          this.icTollPassedForS = this.playerS;
+          this.score += 500;
           this.audio.playChime('nearMiss');
-          this.running = false;
-          this.onIcExitClear?.({
-            kind: 'ic',
-            icName: activeIc.nameJa,
-            branchName: activeIc.branchNameJa,
-            distanceKm: this.distanceM / 1000,
-            maxSpeedKmh: this.maxSpeedKmh,
-            overtakeCount: this.overtakeCount,
-            nearMissCount: this.nearMissCount,
-            score: this.score,
+          this.pushSafetyBanner({
+            title: `【${activeIc.nameJa} 料金所通過！ +500pts】`,
+            body: `そのまま前方のアンダーパスを抜けて ${activeIc.branchNameJa} 一般道(1.0km)を走行できます！`,
+            tone: 'info',
+          });
+        }
+
+        if (inIcRamp && activeIc && icDs >= 206) {
+          const icWorldS = activeIc.sPos;
+          const curRoadX = roadCenterX(this.playerS);
+          const exitX = curRoadX - 65.0;
+          const exitY = roadElevationY(this.playerS);
+          const dx = roadCenterDX(this.playerS);
+          const dy = roadElevationDY(this.playerS);
+          const tLen = Math.hypot(dx, dy, 1) || 1;
+          this.world.setIcLocalBranch(activeIc, {
+            x: exitX,
+            y: exitY,
+            z: -this.playerS,
+            fwdX: dx / tLen,
+            fwdY: dy / tLen,
+            fwdZ: -1 / tLen,
+          });
+          this.icLocalState = { milestone: activeIc, worldS: icWorldS, startS: this.playerS };
+          this.playerLaneOffset = THREE.MathUtils.clamp(this.playerLaneOffset + 65.0, -5.2, 4.1);
+          this.inFreePlaza = false;
+          this.resetTrafficPositions(this.playerS, 65);
+          this.pushSafetyBanner({
+            title: `【${activeIc.branchNameJa} 一般道へ合流】`,
+            body: `ここから ${(IC_LOCAL_LENGTH_M / 1000).toFixed(1)}km の一般道（片側1車線・対向車・信号交差点）を走行できます！`,
+            tone: 'info',
           });
         }
 
@@ -2518,10 +2821,11 @@ export class HighwayEngine {
       throttle: effectiveThrottle,
       brake: brakeAudioAmt,
       isReversing: this.isReversing,
-      rainAmount: this.curRainAmount,
+      rainAmount: inTunnel ? 0 : this.curRainAmount,
       tireSlip,
       scrapeAmount: this.scrapeAmount,
       inTunnel,
+      windGust: inTunnel ? 0 : Math.min(1, Math.abs(this.crosswindForce) / 4.2),
     });
 
     return { slipstream, tireSlip, absActive };
@@ -2648,6 +2952,15 @@ export class HighwayEngine {
     for (const pivot of this.playerCar.frontSteerPivots) {
       pivot.rotation.y = -steerInput * (this.inFreePlaza ? 0.52 : 0.24);
     }
+    if (this.playerCar.throttleGripPivot) {
+      this.playerCar.throttleGripPivot.rotation.x = -this.smoothThrottle * 0.95;
+    }
+    if (this.playerCar.brakeLeverPivot) {
+      this.playerCar.brakeLeverPivot.rotation.y = this.smoothBrake * 0.44;
+    }
+    if (this.playerCar.clutchLeverPivot) {
+      this.playerCar.clutchLeverPivot.rotation.y = -(this.bikeGearClutchTimer > 0 ? 0.4 : 0);
+    }
   }
 
   private syncAttractCarTransform(dt: number, attractSpeedMs: number): void {
@@ -2691,6 +3004,8 @@ export class HighwayEngine {
 
     if (this.laneSplitCooldown > 0) this.laneSplitCooldown -= dt;
 
+    const inLocal = Boolean(this.icLocalState);
+
     for (let i = 0; i < this.sameDirPool.length; i++) {
       const tv = this.sameDirPool[i];
       if (!tv.active) continue;
@@ -2711,6 +3026,7 @@ export class HighwayEngine {
 
       // Courteous yield: Lane 0 drivers politely signal and glide smoothly to Lane 1 when player merges
       if (
+        !inLocal &&
         playerInMerge &&
         tv.currentLane === 0 &&
         tv.blinkerDir === 0 &&
@@ -2728,14 +3044,14 @@ export class HighwayEngine {
         tv.laneChangeLatVel = 0;
       }
 
-      const safeDist = 30 + tv.speedMs * 0.95;
+      const safeDist = (inLocal ? 18 : 30) + tv.speedMs * 0.95;
       if (minGap < safeDist) {
-        const targetV = Math.max(16, aheadSpeed * (minGap < 18 ? 0.78 : 0.96));
+        const targetV = Math.max(inLocal ? 10 : 16, aheadSpeed * (minGap < 18 ? 0.78 : 0.96));
         tv.isBraking = targetV < tv.speedMs - 0.6;
         tv.speedMs = THREE.MathUtils.damp(tv.speedMs, targetV, 2.8, dt);
 
         tv.laneChangeCooldown -= dt;
-        if (tv.laneChangeCooldown <= 0 && tv.blinkerDir === 0 && tv.archetype !== TrafficArchetype.BoxTruck) {
+        if (!inLocal && tv.laneChangeCooldown <= 0 && tv.blinkerDir === 0 && tv.archetype !== TrafficArchetype.BoxTruck) {
           const candidateLane = tv.currentLane < 2 ? tv.currentLane + 1 : 1;
           if (this.isLaneClearForTraffic(tv, candidateLane)) {
             tv.blinkerDir = candidateLane > tv.currentLane ? 1 : -1;
@@ -2753,7 +3069,7 @@ export class HighwayEngine {
         tv.isBraking = false;
         tv.speedMs = THREE.MathUtils.damp(tv.speedMs, tv.cruiseSpeedMs, 1.4, dt);
 
-        if (tv.currentLane === 2 && tv.blinkerDir === 0) {
+        if (!inLocal && tv.currentLane === 2 && tv.blinkerDir === 0) {
           tv.laneChangeCooldown -= dt;
           if (tv.laneChangeCooldown <= 0 && this.isLaneClearForTraffic(tv, 1)) {
             tv.blinkerDir = -1;
@@ -2821,19 +3137,23 @@ export class HighwayEngine {
       tv.s += tv.speedMs * dt;
 
       const relS = tv.s - refS;
-      if (relS < -85 || relS > 760) {
-        const respawnBehind = relS > 760 && refS > 125;
-        let lane = spec.preferredLanes[Math.floor(Math.random() * spec.preferredLanes.length)];
-        let candidateS = respawnBehind
-          ? refS - 65 - Math.random() * 25
-          : refS + 600 + Math.random() * 140;
+      if (relS < -85 || relS > (inLocal ? 450 : 760)) {
+        const respawnBehind = !inLocal && relS > 760 && refS > 125;
+        let lane = inLocal ? 0 : spec.preferredLanes[Math.floor(Math.random() * spec.preferredLanes.length)];
+        let candidateS = inLocal
+          ? refS + 260 + Math.random() * 140
+          : respawnBehind
+            ? refS - 65 - Math.random() * 25
+            : refS + 600 + Math.random() * 140;
 
         for (let attempt = 0; attempt < 8; attempt++) {
-          const checkLane =
-            spec.preferredLanes[(spec.preferredLanes.indexOf(lane) + attempt) % spec.preferredLanes.length];
+          const checkLane = inLocal
+            ? 0
+            : spec.preferredLanes[(spec.preferredLanes.indexOf(lane) + attempt) % spec.preferredLanes.length];
           const conflict = this.sameDirPool.some((other) => {
             if (!other.active || other === tv) return false;
             const sameLane =
+              inLocal ||
               other.currentLane === checkLane ||
               (other.blinkerDir !== 0 && other.targetLane === checkLane);
             return sameLane && Math.abs(other.s - candidateS) < 52;
@@ -2842,7 +3162,7 @@ export class HighwayEngine {
             lane = checkLane;
             break;
           }
-          if (attempt % spec.preferredLanes.length === spec.preferredLanes.length - 1) {
+          if (inLocal || attempt % spec.preferredLanes.length === spec.preferredLanes.length - 1) {
             candidateS += respawnBehind ? -54 : 58;
           }
         }
@@ -2850,7 +3170,7 @@ export class HighwayEngine {
         tv.s = candidateS;
         tv.currentLane = lane;
         tv.targetLane = lane;
-        tv.laneOffset = EXPRESSWAY.LANE_CENTERS[lane];
+        tv.laneOffset = inLocal ? -3.0 : EXPRESSWAY.LANE_CENTERS[lane];
         tv.blinkerDir = 0;
         tv.blinkerWaitTimer = 0;
         tv.isYieldLaneChange = false;
@@ -2866,7 +3186,9 @@ export class HighwayEngine {
         tv.crashRollVel = 0;
         tv.crashLatVel = 0;
         tv.hazardTimer = 0;
-        tv.cruiseSpeedMs = this.sampleTrafficCruiseKmh(tv.archetype, tv.s) / 3.6;
+        tv.cruiseSpeedMs = inLocal
+          ? (46 + Math.random() * 12) / 3.6
+          : this.sampleTrafficCruiseKmh(tv.archetype, tv.s) / 3.6;
         tv.speedMs = tv.cruiseSpeedMs;
       }
 
@@ -3057,8 +3379,8 @@ export class HighwayEngine {
       const ov = this.oncomingPool[i];
       if (!ov.active) continue;
       ov.s -= ov.speedMs * dt;
-      if (ov.s < refS - 95 || ov.s > refS + 820) {
-        let candidateS = refS + 640 + Math.random() * 140;
+      if (ov.s < refS - 95 || ov.s > refS + (inLocal ? 480 : 820)) {
+        let candidateS = refS + (inLocal ? 280 : 640) + Math.random() * 140;
         for (let attempt = 0; attempt < 6; attempt++) {
           const conflict = this.oncomingPool.some(
             (other) => other.active && other !== ov && other.currentLane === ov.currentLane && Math.abs(other.s - candidateS) < 55,
@@ -3067,6 +3389,11 @@ export class HighwayEngine {
           candidateS += 60;
         }
         ov.s = candidateS;
+        if (inLocal) {
+          ov.laneOffset = 2.45;
+          ov.cruiseSpeedMs = (45 + Math.random() * 12) / 3.6;
+          ov.speedMs = ov.cruiseSpeedMs;
+        }
       }
       const ox = roadCenterX(ov.s) + ov.laneOffset;
       const oy = roadElevationY(ov.s);
@@ -3075,9 +3402,49 @@ export class HighwayEngine {
       ov.rig.root.position.set(ox, oy, -ov.s);
       ov.rig.root.rotation.set(oPitch, oYaw, 0);
 
-      const inTun = isTunnelAt(ov.s);
+      const inTun = !inLocal && isTunnelAt(ov.s);
       ov.rig.headLightMat.emissiveIntensity = headlightsOn || inTun ? 3.5 : 0.4;
       ov.rig.tailLightMat.emissiveIntensity = headlightsOn || inTun ? 1.4 : 0.3;
+
+      if (enablePlayerInteraction && inLocal && !this.inFreePlaza) {
+        const oSpec = TRAFFIC_SPECS[ov.archetype];
+        const halfLenSum = oSpec.length * 0.5 + playerSpec.HALF_LENGTH_M;
+        const halfWidthSum = oSpec.width * 0.5 + playerSpec.HALF_WIDTH_M;
+        const dS = ov.s - this.playerS;
+        const dX = ov.laneOffset - this.playerLaneOffset;
+        if (Math.abs(dS) < halfLenSum && Math.abs(dX) < halfWidthSum) {
+          const severity = THREE.MathUtils.clamp((this.playerSpeedMs + ov.speedMs) / 40, 0.35, 1.0);
+          this.audio.playImpact(severity, 'vehicle');
+          this.cameraShake = Math.max(this.cameraShake, 0.45 + severity * 0.7);
+          const pushDir = dX >= 0 ? -1 : 1;
+          this.playerSpeedMs = Math.max(6, this.playerSpeedMs * 0.42);
+          this.playerLatVel = pushDir * 4.5;
+          this.playerLaneOffset += pushDir * 0.85;
+          this.playerS = ov.s - halfLenSum - 0.5;
+          this.impactPitchVel -= 2.4;
+          this.impactRollVel += pushDir * 2.5;
+          this.impactShock = Math.max(this.impactShock, 0.5 + severity * 0.5);
+          this.world.emitCollisionBurst(
+            roadCenterX(this.playerS) + this.playerLaneOffset,
+            roadElevationY(this.playerS) + 0.55,
+            -this.playerS,
+            pushDir,
+            0.7,
+            this.playerSpeedMs,
+            severity,
+            'vehicle',
+            false,
+          );
+          if (this.crashBannerCooldown <= 0) {
+            this.crashBannerCooldown = 6.0;
+            this.pushSafetyBanner({
+              title: '【一般道・対向車線接触注意！】',
+              body: 'オレンジの中央線ははみ出し禁止です！左側車線をキープして走行してください。',
+              tone: 'warning',
+            });
+          }
+        }
+      }
     }
   }
 
@@ -3127,8 +3494,12 @@ export class HighwayEngine {
       (this.cameraMode === CameraMode.Chase
         ? 58 + speedNorm * 11
         : this.cameraMode === CameraMode.Hood
-          ? 64 + speedNorm * 12
-          : 66 + speedNorm * 14) + fovAspectOffset;
+          ? isBike
+            ? 68 + speedNorm * 16
+            : 64 + speedNorm * 12
+          : isBike
+            ? 68 + speedNorm * 16
+            : 66 + speedNorm * 14) + fovAspectOffset;
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
     this.camera.updateProjectionMatrix();
 
@@ -3182,6 +3553,16 @@ export class HighwayEngine {
       this.playerCar.riderGroup.visible = this.cameraMode === CameraMode.Chase;
     }
 
+    let totalCamRoll = this.camImpactRoll;
+    if (isBike && !isAttract) {
+      totalCamRoll +=
+        this.cameraMode === CameraMode.Hood
+          ? this.playerRoll * 0.56
+          : this.cameraMode === CameraMode.Bumper
+            ? this.playerRoll * 0.44
+            : this.playerRoll * 0.16;
+    }
+
     if (this.cameraMode === CameraMode.Chase) {
       const targetPunch = isAttract
         ? 0
@@ -3197,67 +3578,97 @@ export class HighwayEngine {
         this.camLagY = roadY;
         this.camLagZ = carZ;
       } else {
-        this.camLagX = THREE.MathUtils.damp(this.camLagX, carX, this.inFreePlaza ? 10 : 15, dt);
+        this.camLagX = carX;
         this.camLagY = THREE.MathUtils.damp(this.camLagY, roadY, 12, dt);
-        this.camLagZ = THREE.MathUtils.damp(this.camLagZ, carZ, this.inFreePlaza ? 10 : 30, dt);
+        this.camLagZ = carZ;
       }
 
+      // Always keep the vehicle dead-center horizontally on screen across lane changes and curves
       const baseBehind = isBike ? (isMobileLandscape ? 4.4 : 4.7) : isMobileLandscape ? 5.55 : 5.85;
       const distBehind = baseBehind + speedNorm * 0.4 + this.camLongOffset - this.camImpactZ * 1.4;
       const height = (isBike ? 1.82 : isMobileLandscape ? 2.06 : 2.18) + speedNorm * 0.06;
-      const latFollow = isAttract || this.inFreePlaza ? 0 : -this.playerLatVel * 0.05;
-      const anchorZ = !isAttract && this.inFreePlaza ? this.camLagZ : carZ;
       this._desiredCamPos.set(
-        this.camLagX - fwdX * distBehind + rightX * latFollow + microVib,
-        this.camLagY + height + microVib,
-        anchorZ - fwdZ * distBehind + rightZ * latFollow,
+        carX - fwdX * distBehind + microVib * 0.35,
+        this.camLagY + height + microVib * 0.45,
+        carZ - fwdZ * distBehind,
       );
       this._desiredCamLook.set(
-        THREE.MathUtils.lerp(this.camLagX, carX, 0.7) + fwdX * 22,
+        carX + fwdX * 22,
         this.camLagY + (isBike ? 0.96 : 1.08) + Math.sin(carPitch) * 22,
-        THREE.MathUtils.lerp(anchorZ, carZ, 0.7) + fwdZ * 22,
+        carZ + fwdZ * 22,
       );
       this.camPos.copy(this._desiredCamPos);
       this.camLook.copy(this._desiredCamLook);
       this.camInitialized = true;
     } else if (this.cameraMode === CameraMode.Hood) {
-      const hoodPitchBias = -this.playerPitch * 0.6;
-      const hoodBack = (isBike ? -0.04 : -0.22) + this.camImpactZ * 0.45;
-      const hoodHeight = isBike ? 1.24 : 1.24;
-      this._desiredCamPos.set(
-        carX + fwdX * hoodBack + microVib * 0.35,
-        roadY + hoodHeight + microVib * 0.35,
-        carZ + fwdZ * hoodBack,
-      );
-      this._desiredCamLook.set(
-        carX + fwdX * 26,
-        roadY + (isBike ? 0.84 : 0.45) + Math.sin(carPitch) * 26 + hoodPitchBias * 8,
-        carZ + fwdZ * 26,
-      );
+      if (isBike) {
+        // Exhilarating Superbike Rider Cockpit POV:
+        // - Camera arcs strictly around bodyPivot (0,0,0) with exact eye-height radius so the TFT dash,
+        //   CNC triple clamp, and windscreen stay rock-solid beneath your gaze at every lean angle
+        // - Subtle speed-tuck crouch pulls the rider slightly lower & closer behind the double-bubble screen past 150km/h
+        // - Gentle apex-look yaw leads the gaze naturally into the corner
+        const tuckNorm = THREE.MathUtils.clamp((speedKmh - 110) / 190, 0, 1);
+        const baseEyeH = 1.22 - tuckNorm * 0.075;
+        const hoodFwd = 0.04 + tuckNorm * 0.14 + this.camImpactZ * 0.35;
+        const leanRoll = isAttract ? 0 : this.playerRoll;
+        const leanSide = -Math.sin(leanRoll) * (baseEyeH + 0.04);
+        const eyeY = Math.cos(leanRoll) * baseEyeH;
+        const apexLookSide = -leanRoll * 2.45;
+        const pitchHorizon = this.playerPitch * 11;
+
+        this._desiredCamPos.set(
+          carX + fwdX * hoodFwd + rightX * leanSide + microVib * 0.22,
+          roadY + eyeY + microVib * 0.22,
+          carZ + fwdZ * hoodFwd + rightZ * leanSide,
+        );
+        this._desiredCamLook.set(
+          carX + fwdX * 30 + rightX * (leanSide * 0.85 + apexLookSide),
+          roadY + eyeY * 0.72 + Math.sin(carPitch) * 30 + pitchHorizon,
+          carZ + fwdZ * 30 + rightZ * (leanSide * 0.85 + apexLookSide),
+        );
+      } else {
+        const hoodPitchBias = -this.playerPitch * 0.6;
+        const hoodBack = -0.22 + this.camImpactZ * 0.4;
+        this._desiredCamPos.set(
+          carX + fwdX * hoodBack + microVib * 0.28,
+          roadY + 1.24 + microVib * 0.28,
+          carZ + fwdZ * hoodBack,
+        );
+        this._desiredCamLook.set(
+          carX + fwdX * 28,
+          roadY + 0.45 + Math.sin(carPitch) * 28 + hoodPitchBias * 8,
+          carZ + fwdZ * 28,
+        );
+      }
       this.camPos.copy(this._desiredCamPos);
       this.camLook.copy(this._desiredCamLook);
       this.camInitialized = true;
     } else {
+      const leanRoll = isBike && !isAttract ? this.playerRoll : 0;
+      const leanSide = isBike ? -Math.sin(leanRoll) * 0.76 : 0;
+      const eyeY = isBike ? Math.cos(leanRoll) * 0.78 : 0.66;
+      const apexLookSide = isBike ? -leanRoll * 1.8 : 0;
       const bumperFwd = spec.HALF_LENGTH_M + (isBike ? 0.16 : 0.08) + this.camImpactZ * 0.35;
       this._desiredCamPos.set(
-        carX + fwdX * bumperFwd + microVib * 0.4,
-        roadY + (isBike ? 0.78 : 0.66) + microVib * 0.4,
-        carZ + fwdZ * bumperFwd,
+        carX + fwdX * bumperFwd + rightX * leanSide + microVib * 0.3,
+        roadY + eyeY + microVib * 0.3,
+        carZ + fwdZ * bumperFwd + rightZ * leanSide,
       );
       this._desiredCamLook.set(
-        carX + fwdX * 36,
-        roadY + (isBike ? 0.72 : 0.62) + Math.sin(carPitch) * 36,
-        carZ + fwdZ * 36,
+        carX + fwdX * 36 + rightX * (leanSide * 0.65 + apexLookSide),
+        roadY + (isBike ? eyeY * 0.9 : 0.62) + Math.sin(carPitch) * 36,
+        carZ + fwdZ * 36 + rightZ * (leanSide * 0.65 + apexLookSide),
       );
       this.camPos.copy(this._desiredCamPos);
       this.camLook.copy(this._desiredCamLook);
       this.camInitialized = true;
     }
 
+    this.camera.up.set(0, 1, 0);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
-    if (Math.abs(this.camImpactRoll) > 0.0004) {
-      this.camera.rotateZ(this.camImpactRoll);
+    if (Math.abs(totalCamRoll) > 0.0003) {
+      this.camera.rotateZ(totalCamRoll);
     }
   }
 
@@ -3273,8 +3684,9 @@ export class HighwayEngine {
     const speedKmh = this.playerSpeedMs * 3.6;
     const inViaduct = this.jctState?.phase === 'viaduct';
     const inJctBranch = this.jctState?.phase === 'highway';
+    const inIcLocal = Boolean(this.icLocalState);
     const nextM = getNextMilestoneAhead(this.playerS);
-    const offBounds = this.jctState
+    const offBounds = this.jctState || this.icLocalState
       ? {
           inSaApron: false,
           inMergeLane: false,
@@ -3282,8 +3694,8 @@ export class HighwayEngine {
           inJctRamp: Boolean(inViaduct),
           inParkingBay: false,
           activeSa: null,
-          activeIc: null,
-          activeJct: this.jctState.milestone,
+          activeIc: this.icLocalState?.milestone ?? null,
+          activeJct: this.jctState?.milestone ?? null,
         }
       : getOffMainlineBounds(this.playerS, this.playerLaneOffset);
 
@@ -3292,50 +3704,65 @@ export class HighwayEngine {
       : inViaduct
         ? Math.max(0, Math.round((1 - this.jctState!.t) * getJctCurveLength() + JCT_BRANCH_LENGTH_M))
         : 0;
+    const icLocalRemainingM = inIcLocal
+      ? Math.max(0, Math.round(getIcLocalEndS() - this.playerS))
+      : 0;
 
-    const kmPost = inJctBranch
-      ? Math.max(0, (this.playerS - getJctBranchStartS()) / 1000)
-      : ROUTE_START_KM_POST + this.playerS / 1000;
+    const kmPost = inIcLocal
+      ? Math.max(0, (this.playerS - getIcLocalStartS()) / 1000)
+      : inJctBranch
+        ? Math.max(0, (this.playerS - getJctBranchStartS()) / 1000)
+        : ROUTE_START_KM_POST + this.playerS / 1000;
     const activeFacilityKind =
       offBounds.activeSa && (offBounds.inSaApron || offBounds.inMergeLane)
         ? (offBounds.activeSa.type as 'sa' | 'pa')
         : null;
-    const regionName = inJctBranch
-      ? `${this.jctState!.milestone.nameJa} 連絡道（残り ${(jctBranchRemainingM / 1000).toFixed(2)}km）`
-      : inViaduct
-        ? `${this.jctState!.milestone.nameJa}（${this.jctState!.milestone.branchNameJa} 高架橋）`
-        : this.isParked && offBounds.activeSa
-          ? `${offBounds.activeSa.nameJa} 駐車中 [P]`
-          : this.inFreePlaza && offBounds.activeSa
-            ? `${offBounds.activeSa.nameJa} 構内自由走行`
-            : offBounds.inMergeLane && offBounds.activeSa
-              ? `${offBounds.activeSa.nameJa} 加速・合流車線`
-              : offBounds.inSaApron && offBounds.activeSa
-                ? `${offBounds.activeSa.nameJa} 構内`
-                : offBounds.inIcRamp && offBounds.activeIc
-                  ? `${offBounds.activeIc.nameJa} 出口ランプ`
-                  : offBounds.inJctRamp && offBounds.activeJct
-                    ? `${offBounds.activeJct.nameJa} 分岐ランプ`
-                    : nextM.distM < 220
-                      ? `${nextM.milestone.nameJa} 付近`
-                      : `次の ${nextM.milestone.nameJa} まで ${(nextM.distM / 1000).toFixed(1)}km`;
+    const regionName = inIcLocal
+      ? `${this.icLocalState!.milestone.nameJa} 一般道（残り ${(icLocalRemainingM / 1000).toFixed(2)}km）`
+      : inJctBranch
+        ? `${this.jctState!.milestone.nameJa} 連絡道（残り ${(jctBranchRemainingM / 1000).toFixed(2)}km）`
+        : inViaduct
+          ? `${this.jctState!.milestone.nameJa}（${this.jctState!.milestone.branchNameJa} 高架橋）`
+          : this.isParked && offBounds.activeSa
+            ? `${offBounds.activeSa.nameJa} 駐車中 [P]`
+            : this.inFreePlaza && offBounds.activeSa
+              ? `${offBounds.activeSa.nameJa} 構内自由走行`
+              : offBounds.inMergeLane && offBounds.activeSa
+                ? `${offBounds.activeSa.nameJa} 加速・合流車線`
+                : offBounds.inSaApron && offBounds.activeSa
+                  ? `${offBounds.activeSa.nameJa} 構内`
+                  : offBounds.inIcRamp && offBounds.activeIc
+                    ? `${offBounds.activeIc.nameJa} 出口ランプ`
+                    : offBounds.inJctRamp && offBounds.activeJct
+                      ? `${offBounds.activeJct.nameJa} 分岐ランプ`
+                      : nextM.distM < 220
+                        ? `${nextM.milestone.nameJa} 付近`
+                        : `次の ${nextM.milestone.nameJa} まで ${(nextM.distM / 1000).toFixed(1)}km`;
 
     const wCfg = WEATHER_CONFIG[this.activeWeather];
-    const inTunnel = !inViaduct && isTunnelAt(this.playerS);
+    const inTunnel = !inViaduct && !inIcLocal && isTunnelAt(this.playerS);
 
     this.onTelemetry({
       vehicleType: this.vehicleType,
       speedKmh,
       rpm: this.playerRpm,
       gear: this.playerGear,
-      throttle: this.input.throttle ? 1 : 0,
-      brake: this.input.brake ? 1 : 0,
+      throttle: this.smoothThrottle,
+      brake: this.smoothBrake,
       steerAngle: this.playerSteer,
+      leanDeg: -THREE.MathUtils.radToDeg(this.playerRoll),
+      brakeHeat: this.brakeHeat,
       gripLevel: inTunnel ? 1.0 : wCfg.roadFriction,
       slipstreamActive: phys.slipstream,
       inTunnel,
       activeWeather: this.activeWeather,
       weatherProgress: this.autoWeatherTimer / this.autoWeatherDuration,
+      weatherEventKind: this.weatherEventKind,
+      weatherEventLabelJa: this.weatherEventLabelJa,
+      weatherEventProgress:
+        this.weatherEventKind !== 'none'
+          ? THREE.MathUtils.clamp(this.weatherEventTimer / Math.max(1, this.weatherEventDuration), 0, 1)
+          : 0,
       distanceKm: this.distanceM / 1000,
       maxSpeedKmh: this.maxSpeedKmh,
       overtakeCount: this.overtakeCount,
@@ -3344,21 +3771,31 @@ export class HighwayEngine {
       score: this.score,
       kilometerPost: kmPost,
       currentRegionName: regionName,
-      nextMilestoneName: this.jctState ? this.jctState.milestone.nameJa : nextM.milestone.nameJa,
-      nextMilestoneType: this.jctState ? 'jct' : nextM.milestone.type,
-      nextMilestoneDistM: inJctBranch
-        ? jctBranchRemainingM
-        : inViaduct
-          ? Math.max(0, Math.round((1 - this.jctState!.t) * getJctCurveLength()))
-          : nextM.distM,
-      nextMilestoneFeature: this.jctState
-        ? this.jctState.milestone.branchNameJa
-        : nextM.milestone.featureJa,
+      nextMilestoneName: this.icLocalState
+        ? this.icLocalState.milestone.nameJa
+        : this.jctState
+          ? this.jctState.milestone.nameJa
+          : nextM.milestone.nameJa,
+      nextMilestoneType: this.icLocalState ? 'ic' : this.jctState ? 'jct' : nextM.milestone.type,
+      nextMilestoneDistM: inIcLocal
+        ? icLocalRemainingM
+        : inJctBranch
+          ? jctBranchRemainingM
+          : inViaduct
+            ? Math.max(0, Math.round((1 - this.jctState!.t) * getJctCurveLength()))
+            : nextM.distM,
+      nextMilestoneFeature: this.icLocalState
+        ? this.icLocalState.milestone.branchNameJa
+        : this.jctState
+          ? this.jctState.milestone.branchNameJa
+          : nextM.milestone.featureJa,
       inSaApron: offBounds.inSaApron,
       inFreePlaza: this.inFreePlaza,
       activeFacilityKind,
       inMergeLane: offBounds.inMergeLane,
       inIcRamp: offBounds.inIcRamp,
+      inIcLocal,
+      icLocalRemainingM,
       inJctRamp: Boolean(inViaduct) || offBounds.inJctRamp,
       inJctBranch,
       jctBranchRemainingM,
@@ -3367,7 +3804,7 @@ export class HighwayEngine {
       isSpeedLimited: speedKmh >= spec.MAX_SPEED_KMH - 1.5,
       isBrakingHard: this.input.brake && Math.abs(speedKmh) > 60,
       absActive: phys.absActive,
-      headlightsOn: wCfg.headlightsRequired || inTunnel,
+      headlightsOn: wCfg.headlightsRequired || inTunnel || this.weatherEventKind !== 'none',
       passingFlashActive: this.input.hornOrFlash,
     });
   }

@@ -98,6 +98,9 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   inTunnel: false,
   activeWeather: ActiveWeather.Clear,
   weatherProgress: 0,
+  weatherEventKind: 'none',
+  weatherEventLabelJa: '',
+  weatherEventProgress: 0,
   distanceKm: 0,
   maxSpeedKmh: 120,
   overtakeCount: 0,
@@ -123,6 +126,10 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   inJctRamp: false,
   inJctBranch: false,
   jctBranchRemainingM: 0,
+  inIcLocal: false,
+  icLocalRemainingM: 0,
+  leanDeg: 0,
+  brakeHeat: 0,
   inParkingBay: false,
   isParked: false,
 };
@@ -777,7 +784,7 @@ export default function App() {
         hasStartedOnce={hasStartedOnce}
         deviceMode={deviceMode}
         vehicleType={vehicleType}
-        inJctBranch={telemetry.inJctBranch}
+        inJctBranch={telemetry.inJctBranch || telemetry.inIcLocal}
         paint={paint}
         weatherMode={weatherMode}
         liveWeather={liveWeather}

@@ -81,6 +81,8 @@ export enum TrafficArchetype {
   PatrolCar = 'patrol',
 }
 
+export type WeatherEventKind = 'none' | 'guerrilla_rain' | 'thunderstorm' | 'dense_fog' | 'crosswind';
+
 export interface TelemetrySnapshot {
   vehicleType: VehicleType;
   speedKmh: number;
@@ -94,6 +96,9 @@ export interface TelemetrySnapshot {
   inTunnel: boolean;
   activeWeather: ActiveWeather;
   weatherProgress: number; // 0..1 if auto
+  weatherEventKind: WeatherEventKind;
+  weatherEventLabelJa: string;
+  weatherEventProgress: number; // 0..1 active intensity
   distanceKm: number;
   maxSpeedKmh: number;
   overtakeCount: number;
@@ -114,6 +119,10 @@ export interface TelemetrySnapshot {
   inJctRamp: boolean;
   inJctBranch: boolean;
   jctBranchRemainingM: number;
+  inIcLocal: boolean;
+  icLocalRemainingM: number;
+  leanDeg: number;
+  brakeHeat: number;
   inParkingBay: boolean;
   isParked: boolean;
   isSpeedLimited: boolean;
@@ -126,6 +135,7 @@ export interface TelemetrySnapshot {
 export interface IcClearSummary {
   kind?: 'ic' | 'jct';
   jctBranchCompleted?: boolean;
+  icLocalCompleted?: boolean;
   routeCompleted?: boolean;
   icName: string;
   branchName: string;

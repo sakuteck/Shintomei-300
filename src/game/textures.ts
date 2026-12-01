@@ -8,6 +8,7 @@ export interface FacilityTextureSet {
 
 export interface ProceduralTexturePack {
   roadAlbedo: THREE.CanvasTexture;
+  localRoadAlbedo: THREE.CanvasTexture;
   roadRoughness: THREE.CanvasTexture;
   roadNormalTexture: THREE.CanvasTexture;
   rampAsphaltTexture: THREE.CanvasTexture;
@@ -35,6 +36,8 @@ export interface ProceduralTexturePack {
   gantrySigns: THREE.CanvasTexture[];
   ledCanvas: HTMLCanvasElement;
   ledTexture: THREE.CanvasTexture;
+  bikeDashCanvas: HTMLCanvasElement;
+  bikeDashTexture: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   plateWhite: THREE.CanvasTexture;
   plateYellow: THREE.CanvasTexture;
@@ -112,6 +115,65 @@ function createRoadAlbedo(maxAnisotropy: number): THREE.CanvasTexture {
 
   ctx.fillStyle = 'rgba(217, 164, 26, 0.55)';
   ctx.fillRect(mapX(-8.05), 0, 5, h);
+
+  return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy, true, true);
+}
+
+function createLocalRoadAlbedo(maxAnisotropy: number): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Standard 15.5m wide local national highway (国道2車線 + 両側歩道):
+  // [-8.375..-6.0]: left sidewalk | [-6.0..0.0]: outbound left lane | [0.0..+5.0]: oncoming right lane | [+5.0..+7.125]: right sidewalk
+  ctx.fillStyle = '#2d323a';
+  ctx.fillRect(0, 0, w, h);
+
+  for (let i = 0; i < 20000; i++) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    const shade = 34 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgb(${shade}, ${shade + 2}, ${shade + 4})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const mapX = (worldX: number) => ((worldX + 8.375) / 15.5) * w;
+
+  // Raised brick/concrete sidewalks along both outer edges
+  const leftSwEnd = mapX(-5.85);
+  const rightSwStart = mapX(4.85);
+  ctx.fillStyle = '#5c6470';
+  ctx.fillRect(0, 0, leftSwEnd, h);
+  ctx.fillRect(rightSwStart, 0, w - rightSwStart, h);
+
+  // Subtle sidewalk paver joints
+  ctx.fillStyle = 'rgba(30, 36, 46, 0.28)';
+  for (let y = 0; y < h; y += 64) {
+    ctx.fillRect(0, y, leftSwEnd, 3);
+    ctx.fillRect(rightSwStart, y, w - rightSwStart, 3);
+  }
+  // Concrete curb strips
+  ctx.fillStyle = '#9aa3af';
+  ctx.fillRect(leftSwEnd - 8, 0, 10, h);
+  ctx.fillRect(rightSwStart - 2, 0, 10, h);
+
+  // Outer white road edge lines
+  const lineW = (0.18 / 15.5) * w;
+  ctx.fillStyle = '#d6dce3';
+  ctx.fillRect(mapX(-5.35) - lineW * 0.5, 0, lineW, h);
+  ctx.fillRect(mapX(4.35) - lineW * 0.5, 0, lineW, h);
+
+  // Center yellow-orange Japanese no-overtaking line (at x = -0.5, dividing outbound & oncoming)
+  ctx.fillStyle = '#e59a1a';
+  ctx.fillRect(mapX(-0.5) - lineW * 0.65, 0, lineW * 1.3, h);
+
+  // Subtle green roadside school-zone / shoulder strip accent
+  ctx.fillStyle = 'rgba(22, 130, 76, 0.35)';
+  ctx.fillRect(mapX(-5.82), 0, mapX(-5.38) - mapX(-5.82), h);
+  ctx.fillRect(mapX(4.38), 0, mapX(4.82) - mapX(4.38), h);
 
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy, true, true);
 }
@@ -1354,10 +1416,136 @@ function createFujiBackdrop(maxAnisotropy: number): THREE.CanvasTexture {
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy, true, false);
 }
 
+export function updateBikeDashCanvas(
+  canvas: HTMLCanvasElement,
+  texture: THREE.CanvasTexture,
+  params: {
+    speedKmh: number;
+    rpm: number;
+    gear: number;
+    leanDeg: number;
+    throttle?: number;
+    brake?: number;
+    weatherWarning?: string;
+  },
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Deep OLED carbon-black MotoGP TFT background
+  ctx.fillStyle = '#040811';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle corner frame accents
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  // Swept Arc Tachometer Bar (0..14,500 RPM)
+  const rpmNorm = Math.max(0, Math.min(1, params.rpm / 14500));
+  const totalSegs = 26;
+  const barX = 18;
+  const barY = 18;
+  const barW = w - 36;
+  const segW = barW / totalSegs;
+  for (let i = 0; i < totalSegs; i++) {
+    const t = i / (totalSegs - 1);
+    const active = t <= rpmNorm;
+    const rise = i < 9 ? (9 - i) * 1.4 : 0;
+    const sh = 18 + (1 - Math.abs(t - 0.5) * 0.35) * 8;
+    const sx = barX + i * segW;
+    const sy = barY + rise;
+    if (active) {
+      ctx.fillStyle = t > 0.86 ? '#ef4444' : t > 0.68 ? '#f59e0b' : '#38bdf8';
+    } else {
+      ctx.fillStyle = '#141d2e';
+    }
+    ctx.fillRect(sx + 1, sy, segW - 3, sh);
+  }
+
+  // Shift flash bar when near redline
+  if (rpmNorm > 0.88) {
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
+    ctx.fillRect(18, 6, w - 36, 7);
+  }
+
+  // Digital Speed (center-left)
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 74px "JetBrains Mono", "Segoe UI", monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(Math.round(Math.abs(params.speedKmh))).padStart(3, ' '), 22, h * 0.57);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 18px "JetBrains Mono", sans-serif';
+  ctx.fillText('km/h', 166, h * 0.68);
+
+  // Compact vertical THR (emerald) & BRK (red) actuation bars between speed & gear
+  const thrAmt = Math.max(0, Math.min(1, params.throttle ?? 0));
+  const brkAmt = Math.max(0, Math.min(1, params.brake ?? 0));
+  const meterH = 82;
+  const meterY = 62;
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(228, meterY, 14, meterH);
+  ctx.fillRect(248, meterY, 14, meterH);
+  if (thrAmt > 0.02) {
+    ctx.fillStyle = thrAmt > 0.9 ? '#34d399' : '#10b981';
+    const fh = meterH * thrAmt;
+    ctx.fillRect(228, meterY + meterH - fh, 14, fh);
+  }
+  if (brkAmt > 0.02) {
+    ctx.fillStyle = '#ef4444';
+    const bh = meterH * brkAmt;
+    ctx.fillRect(248, meterY + meterH - bh, 14, bh);
+  }
+  ctx.fillStyle = '#64748b';
+  ctx.font = 'bold 10px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('T', 235, meterY - 7);
+  ctx.fillText('B', 255, meterY - 7);
+
+  // Gear Box (right)
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(w - 106, 58, 86, 92);
+  ctx.strokeStyle = params.gear === -1 ? '#f59e0b' : '#22d3ee';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(w - 106, 58, 86, 92);
+
+  ctx.fillStyle = params.gear === -1 ? '#fbbf24' : '#38bdf8';
+  ctx.font = 'bold 64px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  const gearChar = params.gear === -1 ? 'R' : params.gear === 0 ? 'N' : String(params.gear);
+  ctx.fillText(gearChar, w - 63, 108);
+
+  // Bottom Telemetry Strip: Lean Angle Indicator & Mode
+  ctx.fillStyle = '#10b981';
+  ctx.font = 'bold 16px "JetBrains Mono", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('RACE  TC-2  ABS-PRO', 22, h - 22);
+
+  const absLean = Math.round(Math.abs(params.leanDeg));
+  const leanArrow = params.leanDeg > 1 ? '▶' : params.leanDeg < -1 ? '◀' : '●';
+  ctx.fillStyle = absLean >= 16 ? '#fbbf24' : '#e2e8f0';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${leanArrow} BANK ${absLean}°`, w - 22, h - 22);
+
+  if (params.weatherWarning) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`⚠ ${params.weatherWarning}`, 22, h - 46);
+  }
+
+  texture.needsUpdate = true;
+}
+
 export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): ProceduralTexturePack {
   const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
 
   const roadAlbedo = createRoadAlbedo(maxAniso);
+  const localRoadAlbedo = createLocalRoadAlbedo(maxAniso);
   const roadRoughness = createRoadRoughness(maxAniso);
   const roadNormalTexture = createRoadNormal(maxAniso);
   const rampAsphaltTexture = createRampAsphaltTexture(maxAniso);
@@ -1458,6 +1646,17 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
   const ledTexture = configureTexture(new THREE.CanvasTexture(ledCanvas), maxAniso, true, false);
   updateLedBoardCanvas(ledCanvas, ledTexture, 'この先 最高速度 300km/h（ゲーム内特例）');
 
+  const bikeDashCanvas = document.createElement('canvas');
+  bikeDashCanvas.width = 384;
+  bikeDashCanvas.height = 192;
+  const bikeDashTexture = configureTexture(new THREE.CanvasTexture(bikeDashCanvas), maxAniso, true, false);
+  updateBikeDashCanvas(bikeDashCanvas, bikeDashTexture, {
+    speedKmh: 120,
+    rpm: 6800,
+    gear: 4,
+    leanDeg: 0,
+  });
+
   const contactShadow = createContactShadow(maxAniso);
   const plateWhite = createLicensePlate(maxAniso, '#f1f5f9', '#0f5132', '静岡 330', '30-00');
   const plateYellow = createLicensePlate(maxAniso, '#eab308', '#1e293b', '沼津 580', '86-24');
@@ -1466,6 +1665,7 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
 
   return {
     roadAlbedo,
+    localRoadAlbedo,
     roadRoughness,
     roadNormalTexture,
     rampAsphaltTexture,
@@ -1493,6 +1693,8 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
     gantrySigns,
     ledCanvas,
     ledTexture,
+    bikeDashCanvas,
+    bikeDashTexture,
     contactShadow,
     plateWhite,
     plateYellow,
@@ -1500,6 +1702,7 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
     fujiBackdrop,
     dispose: () => {
       roadAlbedo.dispose();
+      localRoadAlbedo.dispose();
       roadRoughness.dispose();
       roadNormalTexture.dispose();
       rampAsphaltTexture.dispose();
@@ -1528,6 +1731,7 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
       speed300Sign.dispose();
       gantrySigns.forEach((g) => g.dispose());
       ledTexture.dispose();
+      bikeDashTexture.dispose();
       contactShadow.dispose();
       plateWhite.dispose();
       plateYellow.dispose();

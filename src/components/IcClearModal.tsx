@@ -16,6 +16,7 @@ export const IcClearModal: React.FC<IcClearModalProps> = ({
   if (!summary) return null;
   const isJct = summary.kind === 'jct';
   const isJctBranchDone = Boolean(summary.jctBranchCompleted);
+  const isIcLocalDone = Boolean(summary.icLocalCompleted);
   const isRouteCompleted = Boolean(summary.routeCompleted);
 
   return (
@@ -33,27 +34,33 @@ export const IcClearModal: React.FC<IcClearModalProps> = ({
                   ? 'E1A 新東名 · 全線 253.2km 完全走破'
                   : isJctBranchDone
                     ? 'E1A 新東名 · 5.0km JCT連絡道 完全走破'
-                    : isJct
-                      ? 'E1A 新東名 · JCT 立体分岐通過'
-                      : 'E1A 新東名 · ETC / 料金所通過'}
+                    : isIcLocalDone
+                      ? 'E1A 新東名 · IC流出 一般道 1.0km 完走'
+                      : isJct
+                        ? 'E1A 新東名 · JCT 立体分岐通過'
+                        : 'E1A 新東名 · ETC / 料金所通過'}
               </div>
               <h2 className="text-lg sm:text-2xl font-bold text-white mt-0.5">
                 {isRouteCompleted
                   ? '豊田東JCT — 新東名 全線クリア！'
                   : isJctBranchDone
                     ? `${summary.icName} 連絡道 — 5.0km クリア！`
-                    : isJct
-                      ? `${summary.icName} 分岐 — 高架ランプクリア！`
-                      : `${summary.icName} 流出 — ゴールクリア！`}
+                    : isIcLocalDone
+                      ? `${summary.icName} 一般道 — 1.0km クリア！`
+                      : isJct
+                        ? `${summary.icName} 分岐 — 高架ランプクリア！`
+                        : `${summary.icName} 流出 — ゴールクリア！`}
               </h2>
               <p className="text-xs text-emerald-100/90 mt-0.5">
                 {isRouteCompleted
                   ? '海老名南JCT(KP0.0)〜豊田東JCT(KP253.2)の全33施設・実距離253.2kmをループなしで完全走破しました（全線完走ボーナス +5,000pts）'
                   : isJctBranchDone
                     ? `${summary.branchName} 方面 5.0km 連絡高速道路を完走しました（JCT完全走破ボーナス +2,500pts）`
-                    : isJct
-                      ? `${summary.branchName} 方面連絡高架を渡り切りました（JCTクリアボーナス +1,500pts）`
-                      : `${summary.branchName} 方面出口へ到着しました（ICクリアボーナス +1,500pts）`}
+                    : isIcLocalDone
+                      ? `${summary.branchName} 方面の市街地一般道 1.0km を安全に走破しました（一般道完走ボーナス +1,500pts）`
+                      : isJct
+                        ? `${summary.branchName} 方面連絡高架を渡り切りました（JCTクリアボーナス +1,500pts）`
+                        : `${summary.branchName} 方面出口へ到着しました（ICクリアボーナス +1,500pts）`}
               </p>
             </div>
           </div>
@@ -104,6 +111,13 @@ export const IcClearModal: React.FC<IcClearModalProps> = ({
                   JCTの連絡高架橋は急カーブと勾配が連続するため、現実の高速道路では{' '}
                   <strong className="text-white">指定された規制速度（40〜60km/h）</strong>
                   まで十分減速して安全に通過しましょう！
+                </>
+              ) : isIcLocalDone ? (
+                <>
+                  <span className="font-bold text-amber-300">現実の一般道＆IC流出ガイド：</span>
+                  高速道路から一般道へ降りた直後は速度感覚が麻痺しやすくなります。実際の市街地では{' '}
+                  <strong className="text-white">法定速度（40〜60km/h）と信号・横断歩道の歩行者確認</strong>
+                  を徹底して安全運転をお願いいたします！
                 </>
               ) : (
                 <>

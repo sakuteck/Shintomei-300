@@ -288,6 +288,7 @@ export class HighwayAudioEngine {
     rainAmount: number;
     tireSlip: number;
     scrapeAmount?: number;
+    windGust?: number;
     inTunnel: boolean;
   }): void {
     if (!this.initialized || !this.ctx) return;
@@ -361,14 +362,18 @@ export class HighwayAudioEngine {
       this.turboGain?.gain.setTargetAtTime(turboVol, now, 0.06);
     }
 
-    // Wind rush scales strongly above 100 km/h (bikes experience slightly stronger wind)
-    const windMult = vType === 'bike' ? 1.2 : 1.0;
-    const windVol = Math.pow(speedRatio, 1.8) * 0.24 * windMult * (params.inTunnel ? 1.3 : 1.0);
-    this.windFilter?.frequency.setTargetAtTime(280 + speedRatio * 950, now, 0.06);
+    // Wind rush scales strongly above 100 km/h + crosswind squall gusts
+    const windMult = vType === 'bike' ? 1.24 : 1.0;
+    const gustAmt = Math.max(0, Math.min(1, params.windGust ?? 0));
+    const windVol =
+      (Math.pow(speedRatio, 1.8) * 0.24 + gustAmt * (0.065 + speedRatio * 0.11)) *
+      windMult *
+      (params.inTunnel ? (gustAmt > 0.1 ? 0.35 : 1.3) : 1.0);
+    this.windFilter?.frequency.setTargetAtTime(280 + speedRatio * 950 + gustAmt * 380, now, 0.06);
     this.windGain?.gain.setTargetAtTime(windVol, now, 0.06);
 
-    // Rain sound
-    const rainVol = params.rainAmount * (0.04 + speedRatio * 0.09) * (params.inTunnel ? 0.15 : 1.0);
+    // Rain sound (scales up cleanly during sudden guerrilla downpours)
+    const rainVol = Math.min(0.28, params.rainAmount * (0.045 + speedRatio * 0.095)) * (params.inTunnel ? 0.15 : 1.0);
     this.rainGain?.gain.setTargetAtTime(rainVol, now, 0.1);
 
     // Tire screech
@@ -515,6 +520,49 @@ export class HighwayAudioEngine {
       osc.start(now);
       osc.stop(now + 0.19);
     }
+  }
+
+  public playThunder(intensity = 0.85): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const amt = Math.max(0.25, Math.min(1.2, intensity));
+
+    // Sharp lightning snap followed by deep rolling thunder rumble
+    const crackSrc = this.ctx.createBufferSource();
+    crackSrc.buffer = this.noiseBuffer;
+    const crackFilter = this.ctx.createBiquadFilter();
+    crackFilter.type = 'bandpass';
+    crackFilter.frequency.setValueAtTime(1150, now);
+    crackFilter.frequency.exponentialRampToValueAtTime(140, now + 0.35);
+    crackFilter.Q.value = 0.9;
+
+    const crackGain = this.ctx.createGain();
+    crackGain.gain.setValueAtTime(0.001, now);
+    crackGain.gain.linearRampToValueAtTime(0.24 * amt, now + 0.02);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    crackSrc.connect(crackFilter);
+    crackFilter.connect(crackGain);
+    crackGain.connect(this.masterGain);
+    crackSrc.start(now, Math.random() * 0.5, 0.5);
+
+    const rumbleSrc = this.ctx.createBufferSource();
+    rumbleSrc.buffer = this.noiseBuffer;
+    rumbleSrc.loop = true;
+    const rumbleFilter = this.ctx.createBiquadFilter();
+    rumbleFilter.type = 'lowpass';
+    rumbleFilter.frequency.setValueAtTime(220, now);
+    rumbleFilter.frequency.exponentialRampToValueAtTime(58, now + 2.6);
+
+    const rumbleGain = this.ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.001, now);
+    rumbleGain.gain.linearRampToValueAtTime(0.32 * amt, now + 0.14);
+    rumbleGain.gain.setValueAtTime(0.26 * amt, now + 0.65);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + 2.8);
+
+    rumbleSrc.connect(rumbleFilter);
+    rumbleFilter.connect(rumbleGain);
+    rumbleGain.connect(this.masterGain);
+    rumbleSrc.start(now, Math.random() * 0.4, 2.85);
   }
 
   public dispose(): void {

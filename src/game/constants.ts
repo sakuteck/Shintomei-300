@@ -35,6 +35,7 @@ export const EXPRESSWAY = {
 };
 
 export const JCT_BRANCH_LENGTH_M = 5000;
+export const IC_LOCAL_LENGTH_M = 1000;
 
 export const PARKING_BAY_COORDS = {
   sa: { laneOffset: -40.5, ds: 0, halfW: 3.8, halfL: 7.2 },
@@ -42,7 +43,8 @@ export const PARKING_BAY_COORDS = {
 } as const;
 
 export type FacilityStyleId =
-  | 'jct-overpass'
+  | 'jct-3way'
+  | 'jct-4way'
   | 'ic-exit'
   | 'suruga-sa'
   | 'shimizu-pa'
@@ -75,12 +77,12 @@ export const SHIN_TOMEI_ROUTE: RouteMilestone[] = [
     id: 'ebina-minami-jct',
     sPos: 0,
     type: 'jct',
-    styleId: 'jct-overpass',
+    styleId: 'jct-4way',
     nameJa: '海老名南JCT',
     routeCode: 'C4',
     branchNameJa: '圏央道 相模原 / 茅ヶ崎',
     mainAheadJa: '厚木南・伊勢原JCT・静岡',
-    featureJa: 'E1A新東名 始点（圏央道接続）＋ 5.0km連絡路',
+    featureJa: 'E1A新東名 始点（圏央道4方向接続）＋ 5.0km連絡路',
     realKmPost: 0.0,
   },
   {
@@ -99,7 +101,7 @@ export const SHIN_TOMEI_ROUTE: RouteMilestone[] = [
     id: 'isehara-jct',
     sPos: 5800,
     type: 'jct',
-    styleId: 'jct-overpass',
+    styleId: 'jct-3way',
     nameJa: '伊勢原JCT',
     routeCode: 'E1',
     branchNameJa: '東名 厚木・東京',
@@ -189,7 +191,7 @@ export const SHIN_TOMEI_ROUTE: RouteMilestone[] = [
     id: 'gotenba-jct',
     sPos: 53300,
     type: 'jct',
-    styleId: 'jct-overpass',
+    styleId: 'jct-3way',
     nameJa: '御殿場JCT',
     routeCode: 'E1',
     branchNameJa: '東名 御殿場 / 東京・沼津',
@@ -265,7 +267,7 @@ export const SHIN_TOMEI_ROUTE: RouteMilestone[] = [
     id: 'shinshimizu-jct',
     sPos: 110600,
     type: 'jct',
-    styleId: 'jct-overpass',
+    styleId: 'jct-4way',
     nameJa: '新清水JCT',
     routeCode: 'E52',
     branchNameJa: '清水連絡路・中部横断道 甲府',
@@ -419,7 +421,7 @@ export const SHIN_TOMEI_ROUTE: RouteMilestone[] = [
     id: 'hamamatsu-inasa-jct',
     sPos: 198000,
     type: 'jct',
-    styleId: 'jct-overpass',
+    styleId: 'jct-4way',
     nameJa: '浜松いなさJCT',
     routeCode: 'E69',
     branchNameJa: '引佐連絡路・三遠南信道',
@@ -485,7 +487,7 @@ export const SHIN_TOMEI_ROUTE: RouteMilestone[] = [
     id: 'toyota-higashi-jct',
     sPos: 253200,
     type: 'jct',
-    styleId: 'jct-overpass',
+    styleId: 'jct-4way',
     nameJa: '豊田東JCT',
     routeCode: 'C3',
     branchNameJa: '伊勢湾岸道・東海環状道',
