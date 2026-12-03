@@ -45,7 +45,6 @@ import {
   HighwayWorld,
   isTunnelAt,
   roadCenterDX,
-  sampleJctOverpassWorld,
 } from './highwayWorld';
 import {
   createPlayerBike,
@@ -62,6 +61,7 @@ import {
 } from './engine/gpuAndEnvironment';
 import {
   createPlayerState,
+  getPlayerWorldPose,
   stepPlayerPhysicsSystem,
   syncAttractCarTransform,
   syncPlayerCarTransform,
@@ -459,7 +459,7 @@ export class HighwayEngine {
       const targetShadowSize = nextShadows
         ? Math.min(
             this.gpuProfile.maxTextureSize,
-            this.gpuProfile.gpuTier === 'discrete' ? 4096 : 2048,
+            this.gpuProfile.gpuTier === 'discrete' ? 2048 : 1024,
           )
         : 1024;
       if (this.sunLight.shadow.mapSize.width !== targetShadowSize) {
@@ -741,10 +741,14 @@ export class HighwayEngine {
     }
     const frameDt = Math.min(0.16, Math.max(0.001, rawDt));
 
-    let worldCenterS =
+    const getActiveWorldCenterS = () =>
       this.player.jctState?.phase === 'viaduct'
         ? this.player.jctState.worldS + THREE.MathUtils.clamp(this.player.jctState.t, 0, 1) * 630
-        : this.player.s;
+        : this.player.icLocalState?.crossDir && this.player.icLocalState.turnedSigS !== null
+          ? this.player.icLocalState.turnedSigS
+          : this.player.s;
+
+    let worldCenterS = getActiveWorldCenterS();
     let worldSpeedMs = this.player.speedMs;
 
     const runWeatherStep = (dt: number, advanceAutoTimer: boolean, refS: number) => {
@@ -797,7 +801,7 @@ export class HighwayEngine {
         this.player.hitStopTimer = Math.max(0, this.player.hitStopTimer - frameDt);
       } else {
         this.player.scrapeAmount = 0;
-        const subSteps = Math.min(7, Math.max(1, Math.ceil(frameDt / 0.025)));
+        const subSteps = Math.min(4, Math.max(1, Math.ceil(frameDt / 0.025)));
         const subDt = frameDt / subSteps;
         let physInfo = { slipstream: false, tireSlip: 0, absActive: false };
         for (let step = 0; step < subSteps; step++) {
@@ -825,11 +829,14 @@ export class HighwayEngine {
             },
             onIcExitClear: this.onIcExitClear,
           });
+        }
+        if (this.running) {
           this.traffic.step({
-            dt: subDt,
+            dt: frameDt,
             refS: this.player.s,
             enablePlayerInteraction: true,
             activeWeather: this.weather.activeWeather,
+            shadowsEnabled: this.graphicsSettings.shadows && !this.isSoftwareGl,
             player: this.player,
             world: this.world,
             audio: this.audio,
@@ -840,6 +847,8 @@ export class HighwayEngine {
           this.bikeDashTimer += frameDt;
           if (this.bikeDashTimer >= 0.032) {
             this.bikeDashTimer = 0;
+            const bikeInTunnel =
+              !this.player.jctState && !this.player.icLocalState && isTunnelAt(this.player.s);
             updateBikeDashCanvas(
               this.textures.bikeDashCanvas,
               this.textures.bikeDashTexture,
@@ -851,7 +860,7 @@ export class HighwayEngine {
                 throttle: this.player.smoothThrottle,
                 brake: this.player.smoothBrake,
                 weatherWarning:
-                  this.weather.weatherEventLabelJa || (isTunnelAt(this.player.s) ? 'TUNNEL' : undefined),
+                  this.weather.weatherEventLabelJa || (bikeInTunnel ? 'TUNNEL' : undefined),
               },
             );
           }
@@ -868,10 +877,7 @@ export class HighwayEngine {
         this.input,
         frameDt,
       );
-      worldCenterS =
-        this.player.jctState?.phase === 'viaduct'
-          ? this.player.jctState.worldS + THREE.MathUtils.clamp(this.player.jctState.t, 0, 1) * 630
-          : this.player.s;
+      worldCenterS = getActiveWorldCenterS();
       worldSpeedMs = this.player.speedMs;
     } else if (this.attractMode) {
       const attractSpeedMs = 120 / 3.6;
@@ -897,6 +903,7 @@ export class HighwayEngine {
         refS: this.attractS,
         enablePlayerInteraction: false,
         activeWeather: this.weather.activeWeather,
+        shadowsEnabled: this.graphicsSettings.shadows && !this.isSoftwareGl,
         player: this.player,
         world: this.world,
         audio: this.audio,
@@ -952,10 +959,7 @@ export class HighwayEngine {
         windGust: 0,
       });
       this.emitTelemetry(frameDt, { slipstream: false, tireSlip: 0, absActive: false });
-      worldCenterS =
-        this.player.jctState?.phase === 'viaduct'
-          ? this.player.jctState.worldS + THREE.MathUtils.clamp(this.player.jctState.t, 0, 1) * 630
-          : this.player.s;
+      worldCenterS = getActiveWorldCenterS();
       worldSpeedMs = 0;
     }
 
@@ -970,28 +974,24 @@ export class HighwayEngine {
       (1 - this.weather.curTunnelBlend * 0.9) *
       (1 - Math.min(0.95, this.weather.weatherEventIntensity * 0.95));
 
-    const poseNow =
-      this.player.jctState?.phase === 'viaduct'
-        ? sampleJctOverpassWorld(
-            this.player.jctState.worldS,
-            this.player.jctState.t,
-            this.player.jctState.lateralOffset,
-          )
-        : null;
-    const worldCarYaw = poseNow
-      ? poseNow.yaw + this.player.relYaw
-      : -Math.atan2(roadCenterDX(worldCenterS), 1) +
-        (this.attractMode && !this.running ? 0 : this.player.relYaw);
-    const worldCarPitch = poseNow
-      ? poseNow.pitch
-      : Math.atan(
-          getSurfaceSlopeAt(worldCenterS, this.attractMode && !this.running ? 0 : this.player.laneOffset),
-        );
+    const isAttractActive = this.attractMode && !this.running;
+    const activePose = isAttractActive ? null : getPlayerWorldPose(this.player);
+    const worldCarYaw = activePose
+      ? activePose.yaw
+      : -Math.atan2(roadCenterDX(worldCenterS), 1);
+    const worldCarPitch = activePose
+      ? activePose.pitch
+      : Math.atan(getSurfaceSlopeAt(worldCenterS, 0));
+    const worldPlayerLaneOff = isAttractActive
+      ? 0
+      : this.player.icLocalState && this.player.icLocalState.crossDir !== 0
+        ? this.player.icLocalState.crossOffsetM
+        : this.player.laneOffset;
 
     const fx = this.graphicsSettings;
     this.world.update(
       worldCenterS,
-      this.attractMode && !this.running ? 0 : this.player.laneOffset,
+      worldPlayerLaneOff,
       worldSpeedMs,
       !this.running && !this.attractMode ? 0 : frameDt,
       fx,
@@ -1022,7 +1022,8 @@ export class HighwayEngine {
 
     if (fx.dynamicReflections && !this.isSoftwareGl) {
       this.envRebuildTimer += frameDt;
-      const rebuildInterval = this.gpuProfile.gpuTier === 'discrete' ? 0.055 : 0.14;
+      const baseInterval = this.gpuProfile.gpuTier === 'discrete' ? 0.16 : 0.36;
+      const rebuildInterval = this.currentFps < 28 ? baseInterval * 2.0 : baseInterval;
       if (this.envRebuildTimer >= rebuildInterval) {
         this.envRebuildTimer = 0;
         this.dynamicEnvMat.uniforms.uZenithColor.value.copy(this.weather.curSkyZenith);
@@ -1149,7 +1150,9 @@ export class HighwayEngine {
         ? (offBounds.activeSa.type as 'sa' | 'pa')
         : null;
     const regionName = inIcLocal
-      ? `${this.player.icLocalState!.milestone.nameJa} 一般道（残り ${(icLocalRemainingM / 1000).toFixed(2)}km）`
+      ? this.player.icLocalState!.crossDir !== 0
+        ? `${this.player.icLocalState!.milestone.nameJa} 交差道路（${this.player.icLocalState!.crossDir < 0 ? '左折' : '右折'}走行中）`
+        : `${this.player.icLocalState!.milestone.nameJa} 一般道（残り ${(icLocalRemainingM / 1000).toFixed(2)}km）`
       : inJctBranch
         ? `${this.player.jctState!.milestone.nameJa} 連絡道（残り ${(jctBranchRemainingM / 1000).toFixed(2)}km）`
         : inViaduct

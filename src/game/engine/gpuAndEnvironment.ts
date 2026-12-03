@@ -332,12 +332,15 @@ export const UltraCinematicPostShader = {
           col += vec3(0.85, 0.92, 1.0) * dropGlint * 0.42;
         }
 
-        // 4. Subtle warm optical film halation on extreme HDR peaks & micro-contrast polish
+        // 4. Subtle warm optical film halation on HDR peaks + zero-fetch foveal micro-contrast polish
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
         float halation = smoothstep(1.12, 1.75, luma);
         col += vec3(0.14, 0.045, 0.015) * halation * 0.45;
-        vec3 satCol = mix(vec3(luma), col, 1.09);
-        col = mix(col, satCol, 0.88);
+        float fovealZone = 1.0 - edgeMask;
+        float microContrast = 1.0 + fovealZone * clamp((luma - 0.34) * 0.12, -0.045, 0.065);
+        col *= microContrast;
+        vec3 satCol = mix(vec3(luma), col, 1.11);
+        col = mix(col, satCol, 0.90);
       }
 
       // Collision kinetic shockwave chromatic dispersion & peripheral jolt flash

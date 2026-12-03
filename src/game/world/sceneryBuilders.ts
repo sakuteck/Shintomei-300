@@ -11,15 +11,17 @@ import {
   createKakegawaPaComplex,
   createShimizuPaComplex,
   createShizuokaSaComplex,
-  createStreetLamp,
+  createStreetLampGeos,
   createSurugaSaComplex,
 } from '../models';
 import { ProceduralTexturePack } from '../textures';
 import {
   TOTAL_SEGMENTS,
+  createHighDetailBroadleafCrownGeo,
+  createHighDetailCedarCrownGeo,
+  createMergedSculptedCedarCrownGeo,
   createRibbonGeometry,
   createSculptedBroadleafCrownGeo,
-  createSculptedCedarCrownGeo,
   createSculptedTreeTrunkGeo,
 } from './terrainProfile';
 
@@ -28,11 +30,6 @@ export interface GantryEntry {
   sPos: number;
   lastBucket: number;
   lastMilestoneId: string;
-}
-
-export interface LampEntry {
-  group: THREE.Group;
-  bulbMat: THREE.MeshStandardMaterial;
 }
 
 export interface WorldSceneryAssets {
@@ -59,6 +56,7 @@ export interface WorldSceneryAssets {
   catsEyeMat: THREE.MeshStandardMaterial;
   delMat: THREE.MeshStandardMaterial;
   tunnelLightMat: THREE.MeshStandardMaterial;
+  lampBulbMat: THREE.MeshStandardMaterial;
 
   roadShaderUniforms: {
     uUltraRoadTime: { value: number };
@@ -84,14 +82,17 @@ export interface WorldSceneryAssets {
   cityTowerMesh: THREE.InstancedMesh;
 
   gantries: GantryEntry[];
-  lamps: LampEntry[];
+  lampPoleMesh: THREE.InstancedMesh;
+  lampBulbMesh: THREE.InstancedMesh;
 
   treeTrunkMesh: THREE.InstancedMesh;
-  treeLowerCrownMesh: THREE.InstancedMesh;
-  treeMidCrownMesh: THREE.InstancedMesh;
-  treeUpperCrownMesh: THREE.InstancedMesh;
+  treeCrownMesh: THREE.InstancedMesh;
   broadleafTrunkMesh: THREE.InstancedMesh;
   broadleafCrownMesh: THREE.InstancedMesh;
+  nearTreeTrunkMesh: THREE.InstancedMesh;
+  nearTreeCrownMesh: THREE.InstancedMesh;
+  nearBroadleafTrunkMesh: THREE.InstancedMesh;
+  nearBroadleafCrownMesh: THREE.InstancedMesh;
 
   catsEyeMesh: THREE.InstancedMesh;
   glarePaddleMesh: THREE.InstancedMesh;
@@ -129,7 +130,7 @@ export function createWorldSceneryAssets(
     clearcoatRoughness: 0.1,
   });
   if (!isSoftwareGl) {
-    roadMaterial.customProgramCacheKey = () => 'ultra-road-pbr-v3';
+    roadMaterial.customProgramCacheKey = () => 'ultra-road-pbr-v5';
     roadMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uUltraRoadTime = roadShaderUniforms.uUltraRoadTime;
       shader.uniforms.uUltraRoadRain = roadShaderUniforms.uUltraRoadRain;
@@ -180,7 +181,7 @@ float uwNoise(vec2 p) {
 float uwFbm(vec2 p) {
   float v = 0.0;
   float a = 0.5;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 2; i++) {
     v += a * uwNoise(p);
     p *= 2.07;
     a *= 0.5;
@@ -196,16 +197,22 @@ float uwWet = 0.0;
 float uwRut = 0.0;
 float uwSparkle = 0.0;
 if (uUltraRoadFx > 0.5) {
+  float uwCamDist = length(vViewPosition);
+  float uwNearFade = 1.0 - smoothstep(14.0, 82.0, uwCamDist);
   float uwGrain = uwNoise(vUltraWorldPos.xz * 6.4);
-  diffuseColor.rgb *= mix(0.92, 1.08, uwGrain);
+  float uwFineAgg = uwNoise(vUltraWorldPos.xz * 19.5);
+  diffuseColor.rgb *= mix(0.92, 1.08, uwGrain) * mix(1.0, mix(0.89, 1.12, uwFineAgg), uwNearFade);
   uwRut = 0.5 + 0.5 * cos(vUltraWorldPos.x * 1.68);
   uwWet = smoothstep(0.04, 0.52, uUltraRoadRain);
-  float uwPool = uwFbm(vUltraWorldPos.xz * vec2(0.11, 0.036));
-  uwPuddle = smoothstep(0.42, 0.67, uwPool + uwRut * 0.16) * uwWet;
-  uwSparkle = smoothstep(0.915, 0.992, uwHash21(floor(vUltraWorldPos.xz * 26.0))) * (1.0 - uwWet);
-  vec3 sheenTint = mix(vec3(0.93, 0.98, 1.04), vec3(1.03, 0.94, 1.05), 0.5 + 0.5 * sin(uwPool * 16.0));
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.45 * sheenTint, uwPuddle * 0.92);
-  diffuseColor.rgb += vec3(0.055, 0.058, 0.064) * uwSparkle;
+  if (uwWet > 0.01) {
+    float uwPool = uwFbm(vUltraWorldPos.xz * vec2(0.11, 0.036));
+    uwPuddle = smoothstep(0.42, 0.67, uwPool + uwRut * 0.16) * uwWet;
+    vec3 sheenTint = mix(vec3(0.93, 0.98, 1.04), vec3(1.03, 0.94, 1.05), 0.5 + 0.5 * sin(uwPool * 16.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.45 * sheenTint, uwPuddle * 0.92);
+  } else {
+    uwSparkle = smoothstep(0.91, 0.99, uwHash21(floor(vUltraWorldPos.xz * 26.0))) * uwNearFade;
+    diffuseColor.rgb += vec3(0.06, 0.063, 0.068) * uwSparkle;
+  }
 }`,
         )
         .replace(
@@ -235,6 +242,14 @@ if (uUltraRoadFx > 0.5 && uwPuddle > 0.05) {
   clearcoatNormal = normalize(clearcoatNormal + vUltraRippleX * grad.x + vUltraRippleZ * grad.y);
 }
 #endif`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `if (uUltraRoadFx > 0.5 && uwWet < 0.05) {
+  float dryGrazing = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 4.5);
+  outgoingLight += vec3(0.068, 0.072, 0.082) * dryGrazing * (1.0 - uwWet * 20.0);
+}
+#include <opaque_fragment>`,
         );
     };
   }
@@ -415,13 +430,13 @@ if (uUltraTerrainFx > 0.5) {
         );
     };
   }
-  const terrainLeftGeo = createRibbonGeometry(5, true);
+  const terrainLeftGeo = createRibbonGeometry(9, true);
   const terLeft = new THREE.Mesh(terrainLeftGeo, terrainMaterial);
   terLeft.receiveShadow = !isSoftwareGl;
   terLeft.frustumCulled = false;
   scene.add(terLeft);
 
-  const terrainRightGeo = createRibbonGeometry(5, true);
+  const terrainRightGeo = createRibbonGeometry(9, true);
   const terRight = new THREE.Mesh(terrainRightGeo, terrainMaterial);
   terRight.receiveShadow = !isSoftwareGl;
   terRight.frustumCulled = false;
@@ -440,9 +455,72 @@ if (uUltraTerrainFx > 0.5) {
     metalness: 0.06,
     side: THREE.BackSide,
   });
-  const tunnelArchGeo = new THREE.CylinderGeometry(8.15, 8.15, 20.6, 18, 1, true, 0, Math.PI);
+  const tunnelArchGeo = new THREE.CylinderGeometry(8.15, 8.15, 20.6, 28, 3, true, 0, Math.PI);
   tunnelArchGeo.rotateZ(Math.PI / 2);
   tunnelArchGeo.rotateY(Math.PI / 2);
+  const archLGeo = tunnelArchGeo.clone();
+  archLGeo.translate(-0.625, 0.2, 0);
+  const archRGeo = tunnelArchGeo.clone();
+  archRGeo.translate(EXPRESSWAY.ONCOMING_CENTER_X, 0.2, 0);
+  const mergedTunnelArchesGeo = mergeGeometries([archLGeo, archRGeo], false) ?? archLGeo;
+  archLGeo.dispose();
+  archRGeo.dispose();
+  tunnelArchGeo.dispose();
+
+  const tunnelLightParts: THREE.BufferGeometry[] = [];
+  for (const lx of [-3.1, 1.85, 13.85, 18.8]) {
+    const lg = new THREE.BoxGeometry(0.42, 0.14, 6.5).toNonIndexed();
+    if (lg.attributes.uv) lg.deleteAttribute('uv');
+    lg.translate(lx, 7.42, 0);
+    tunnelLightParts.push(lg);
+  }
+  const mergedTunnelLightsGeo = mergeGeometries(tunnelLightParts, false) ?? new THREE.BoxGeometry(0.42, 0.14, 6.5);
+  tunnelLightParts.forEach((g) => g.dispose());
+
+  const jetFanMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    metalness: 0.65,
+    roughness: 0.35,
+  });
+  const jetFanCowlGeo = new THREE.CylinderGeometry(0.46, 0.46, 2.35, 12, 1, true);
+  jetFanCowlGeo.rotateX(Math.PI / 2);
+  const jetFanCoreGeo = new THREE.CylinderGeometry(0.32, 0.32, 1.5, 10);
+  jetFanCoreGeo.rotateX(Math.PI / 2);
+  const jetFanMountGeo = new THREE.BoxGeometry(0.7, 0.55, 1.4);
+  const jetFanParts: THREE.BufferGeometry[] = [];
+  for (const fanX of [-2.4, 1.15, 14.55, 18.1]) {
+    for (const [src, y] of [
+      [jetFanCowlGeo, 7.12],
+      [jetFanCoreGeo, 7.12],
+      [jetFanMountGeo, 7.66],
+    ] as const) {
+      const g = src.index ? src.toNonIndexed() : src.clone();
+      if (g.attributes.uv) g.deleteAttribute('uv');
+      g.translate(fanX, y, 0);
+      jetFanParts.push(g);
+    }
+  }
+  jetFanCowlGeo.dispose();
+  jetFanCoreGeo.dispose();
+  jetFanMountGeo.dispose();
+  const mergedJetFansGeo = mergeGeometries(jetFanParts, false) ?? new THREE.BoxGeometry(0.7, 0.55, 1.4);
+  jetFanParts.forEach((g) => g.dispose());
+
+  const emergencyExitGreenMat = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: 0x10b981,
+    emissiveIntensity: 1.9,
+    roughness: 0.3,
+  });
+  const exitSignParts: THREE.BufferGeometry[] = [];
+  for (const ex of [-7.95, 23.65]) {
+    const g = new THREE.BoxGeometry(0.16, 0.42, 0.95).toNonIndexed();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    g.translate(ex, 2.35, 0);
+    exitSignParts.push(g);
+  }
+  const mergedExitSignsGeo = mergeGeometries(exitSignParts, false) ?? new THREE.BoxGeometry(0.16, 0.42, 0.95);
+  exitSignParts.forEach((g) => g.dispose());
 
   const portalShape = new THREE.Shape();
   portalShape.moveTo(-14.2, -2.0);
@@ -475,35 +553,36 @@ if (uUltraTerrainFx > 0.5) {
     roughness: 0.45,
   });
   const tunnelSignGeo = new THREE.PlaneGeometry(7.8, 1.46);
+  const entrySignL = tunnelSignGeo.clone().translate(-0.625, 10.65, 0.75);
+  const entrySignR = tunnelSignGeo.clone().translate(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, 0.75);
+  const mergedEntrySignsGeo = mergeGeometries([entrySignL, entrySignR], false) ?? entrySignL;
+  entrySignL.dispose();
+  entrySignR.dispose();
+
+  const exitSignPortalL = tunnelSignGeo.clone();
+  exitSignPortalL.rotateY(Math.PI);
+  exitSignPortalL.translate(-0.625, 10.65, -0.75);
+  const exitSignPortalR = tunnelSignGeo.clone();
+  exitSignPortalR.rotateY(Math.PI);
+  exitSignPortalR.translate(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, -0.75);
+  const mergedExitPortalSignsGeo = mergeGeometries([exitSignPortalL, exitSignPortalR], false) ?? exitSignPortalL;
+  exitSignPortalL.dispose();
+  exitSignPortalR.dispose();
+  tunnelSignGeo.dispose();
+
   const centerPierGeo = new THREE.BoxGeometry(0.95, 5.6, 20.5);
 
   const tunnelPool: THREE.Group[] = [];
   for (let i = 0; i < 42; i++) {
     const tGroup = new THREE.Group();
 
-    const archL = new THREE.Mesh(tunnelArchGeo, tunnelWallMat);
-    archL.position.set(-0.625, 0.2, 0);
-    tGroup.add(archL);
+    tGroup.add(new THREE.Mesh(mergedTunnelArchesGeo, tunnelWallMat));
+    tGroup.add(new THREE.Mesh(mergedTunnelLightsGeo, tunnelLightMat));
 
-    const lightL1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 6.5), tunnelLightMat);
-    lightL1.position.set(-3.1, 7.42, 0);
-    tGroup.add(lightL1);
-
-    const lightL2 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 6.5), tunnelLightMat);
-    lightL2.position.set(1.85, 7.42, 0);
-    tGroup.add(lightL2);
-
-    const archR = new THREE.Mesh(tunnelArchGeo, tunnelWallMat);
-    archR.position.set(EXPRESSWAY.ONCOMING_CENTER_X, 0.2, 0);
-    tGroup.add(archR);
-
-    const lightR1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 6.5), tunnelLightMat);
-    lightR1.position.set(13.85, 7.42, 0);
-    tGroup.add(lightR1);
-
-    const lightR2 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 6.5), tunnelLightMat);
-    lightR2.position.set(18.8, 7.42, 0);
-    tGroup.add(lightR2);
+    if (i % 2 === 0) {
+      tGroup.add(new THREE.Mesh(mergedJetFansGeo, jetFanMat));
+      tGroup.add(new THREE.Mesh(mergedExitSignsGeo, emergencyExitGreenMat));
+    }
 
     const centerPier = new THREE.Mesh(centerPierGeo, portalMat);
     centerPier.position.set(EXPRESSWAY.MEDIAN_X, 2.7, 0);
@@ -512,12 +591,7 @@ if (uUltraTerrainFx > 0.5) {
     const portalEntry = new THREE.Group();
     portalEntry.position.set(0, 0, 10);
     portalEntry.add(new THREE.Mesh(tunnelPortalGeo, portalMat));
-    const signL = new THREE.Mesh(tunnelSignGeo, tunnelSignMat);
-    signL.position.set(-0.625, 10.65, 0.75);
-    portalEntry.add(signL);
-    const signR = new THREE.Mesh(tunnelSignGeo, tunnelSignMat);
-    signR.position.set(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, 0.75);
-    portalEntry.add(signR);
+    portalEntry.add(new THREE.Mesh(mergedEntrySignsGeo, tunnelSignMat));
     portalEntry.visible = false;
     tGroup.add(portalEntry);
     tGroup.userData.portalEntry = portalEntry;
@@ -525,14 +599,7 @@ if (uUltraTerrainFx > 0.5) {
     const portalExit = new THREE.Group();
     portalExit.position.set(0, 0, -10);
     portalExit.add(new THREE.Mesh(tunnelPortalGeo, portalMat));
-    const signExitL = new THREE.Mesh(tunnelSignGeo, tunnelSignMat);
-    signExitL.position.set(-0.625, 10.65, -0.75);
-    signExitL.rotation.y = Math.PI;
-    portalExit.add(signExitL);
-    const signExitR = new THREE.Mesh(tunnelSignGeo, tunnelSignMat);
-    signExitR.position.set(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, -0.75);
-    signExitR.rotation.y = Math.PI;
-    portalExit.add(signExitR);
+    portalExit.add(new THREE.Mesh(mergedExitPortalSignsGeo, tunnelSignMat));
     portalExit.visible = false;
     tGroup.add(portalExit);
     tGroup.userData.portalExit = portalExit;
@@ -607,7 +674,7 @@ if (uUltraTerrainFx > 0.5) {
   jctEndGate.visible = false;
   scene.add(jctEndGate);
 
-  // 6b. Japanese Local Road Scenery
+  // 6b. Japanese Local Road Scenery + Full 3D Turnable Cross-Street Intersections
   const sigSteelMat = new THREE.MeshStandardMaterial({ color: 0xdbe3ec, metalness: 0.45, roughness: 0.4 });
   const sigDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
   const sigGreenLed = new THREE.MeshStandardMaterial({
@@ -619,6 +686,11 @@ if (uUltraTerrainFx > 0.5) {
     color: 0x450a0a,
     emissive: 0xef4444,
     emissiveIntensity: 0.25,
+  });
+  const sigRedActiveLed = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 3.0,
   });
   const sigAmberLed = new THREE.MeshStandardMaterial({
     color: 0x451a03,
@@ -632,53 +704,56 @@ if (uUltraTerrainFx > 0.5) {
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   });
-  const stopBarGeo = new THREE.PlaneGeometry(10.8, 0.55);
-  stopBarGeo.rotateX(-Math.PI / 2);
-  const zebraGeo = new THREE.PlaneGeometry(0.65, 3.4);
-  zebraGeo.rotateX(-Math.PI / 2);
+  const crossRoadMat = new THREE.MeshStandardMaterial({
+    map: textures.localRoadAlbedo,
+    roughness: 0.86,
+    metalness: 0.04,
+    envMapIntensity: 0.14,
+  });
+  const crossDeckMat = new THREE.MeshStandardMaterial({
+    color: 0x2b303a,
+    roughness: 0.88,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const crossCurbMat = new THREE.MeshStandardMaterial({
+    map: textures.medianTexture,
+    roughness: 0.85,
+    metalness: 0.04,
+  });
+  const endGateBarMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xea580c,
+    emissiveIntensity: 0.55,
+    roughness: 0.4,
+  });
 
-  const localSignalPool: THREE.Group[] = [];
-  for (let i = 0; i < 3; i++) {
-    const sigGrp = new THREE.Group();
-    const poleL = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 6.4, 8), sigSteelMat);
-    poleL.position.set(-6.8, 3.2, 0);
-    sigGrp.add(poleL);
-    const poleR = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 6.4, 8), sigSteelMat);
-    poleR.position.set(6.3, 3.2, 0);
-    sigGrp.add(poleR);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 10.6, 8), sigSteelMat);
-    arm.rotation.z = Math.PI / 2;
-    arm.position.set(-1.6, 5.75, 0);
-    sigGrp.add(arm);
-
-    for (const hx of [-3.2, 1.8]) {
-      const housing = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.52, 0.42), sigDarkMat);
-      housing.position.set(hx, 5.75, 0.15);
-      sigGrp.add(housing);
-      const lGreen = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12), i === 2 ? sigAmberLed : sigGreenLed);
-      lGreen.position.set(hx - 0.48, 5.75, 0.37);
-      sigGrp.add(lGreen);
-      const lAmber = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12), sigAmberLed);
-      lAmber.position.set(hx, 5.75, 0.37);
-      sigGrp.add(lAmber);
-      const lRed = new THREE.Mesh(new THREE.CircleGeometry(0.16, 12), sigRedLed);
-      lRed.position.set(hx + 0.48, 5.75, 0.37);
-      sigGrp.add(lRed);
+  const makeCrossArmRoadGeo = (lenM: number, widthM: number, flipDir: boolean): THREE.BufferGeometry => {
+    const g = new THREE.PlaneGeometry(widthM, lenM);
+    g.rotateX(-Math.PI / 2);
+    g.rotateY(flipDir ? -Math.PI / 2 : Math.PI / 2);
+    const uv = g.attributes.uv as THREE.BufferAttribute;
+    const vRepeats = lenM / 20;
+    for (let k = 0; k < uv.count; k++) {
+      uv.setXY(k, uv.getX(k), uv.getY(k) * vRepeats);
     }
-
-    const stopLine = new THREE.Mesh(stopBarGeo, crossStripeMat);
-    stopLine.position.set(-0.25, 0.03, 5.2);
-    sigGrp.add(stopLine);
-    for (let zIdx = 0; zIdx < 8; zIdx++) {
-      const stripe = new THREE.Mesh(zebraGeo, crossStripeMat);
-      stripe.position.set(-4.8 + zIdx * 1.3, 0.03, 0);
-      sigGrp.add(stripe);
-    }
-
-    sigGrp.visible = false;
-    scene.add(sigGrp);
-    localSignalPool.push(sigGrp);
-  }
+    return g;
+  };
+  const crossRoadArmLGeo = makeCrossArmRoadGeo(210, 13.5, false);
+  const crossRoadArmRGeo = makeCrossArmRoadGeo(210, 13.5, true);
+  const crossDeckBoxGeo = new THREE.PlaneGeometry(15.2, 13.6);
+  crossDeckBoxGeo.rotateX(-Math.PI / 2);
+  const crossCurbGeo = new THREE.BoxGeometry(208, 0.34, 0.28);
+  const stopBarMainGeo = new THREE.PlaneGeometry(4.8, 0.55);
+  stopBarMainGeo.rotateX(-Math.PI / 2);
+  const stopBarCrossGeo = new THREE.PlaneGeometry(0.55, 4.8);
+  stopBarCrossGeo.rotateX(-Math.PI / 2);
+  const zebraMainGeo = new THREE.PlaneGeometry(0.62, 3.2);
+  zebraMainGeo.rotateX(-Math.PI / 2);
+  const zebraCrossGeo = new THREE.PlaneGeometry(3.2, 0.62);
+  zebraCrossGeo.rotateX(-Math.PI / 2);
 
   const utilParts: THREE.BufferGeometry[] = [];
   const uPole = new THREE.CylinderGeometry(0.14, 0.21, 9.2, 8);
@@ -697,6 +772,7 @@ if (uUltraTerrainFx > 0.5) {
   utilParts.forEach((g) => g.dispose());
   const poleMat = new THREE.MeshStandardMaterial({ color: 0xc2c9d1, roughness: 0.78 });
   const localPoleMesh = new THREE.InstancedMesh(mergedPoleGeo, poleMat, 80);
+  localPoleMesh.userData.maxCount = 80;
   localPoleMesh.frustumCulled = false;
   localPoleMesh.visible = false;
   scene.add(localPoleMesh);
@@ -758,17 +834,13 @@ if (uUltraTerrainFx > 0.5) {
       verts.push(...a, ...b, ...c);
       uvs.push(...ta, ...tb, ...tc);
     };
-    // Front (+X) roof slope
     pushTri([0, peakH, -hz], [hx, 0, -hz], [hx, 0, hz], [u0, v1], [u0, v0], [u1, v0]);
     pushTri([0, peakH, -hz], [hx, 0, hz], [0, peakH, hz], [u0, v1], [u1, v0], [u1, v1]);
-    // Back (-X) roof slope
     pushTri([0, peakH, hz], [-hx, 0, hz], [-hx, 0, -hz], [u0, v1], [u0, v0], [u1, v0]);
     pushTri([0, peakH, hz], [-hx, 0, -hz], [0, peakH, -hz], [u0, v1], [u1, v0], [u1, v1]);
-    // Gable triangles (+Z, -Z) mapped to wall facade band
     const wuMid = (wallU0 + wallU1) * 0.5;
     pushTri([0, peakH, hz], [-hx, 0, hz], [hx, 0, hz], [wuMid, wallV1], [wallU0, wallV0], [wallU1, wallV0]);
     pushTri([0, peakH, -hz], [hx, 0, -hz], [-hx, 0, -hz], [wuMid, wallV1], [wallU1, wallV0], [wallU0, wallV0]);
-    // Underside soffit (-Y)
     pushTri([-hx, 0, -hz], [hx, 0, hz], [-hx, 0, hz], [wallU0, wallV0], [wallU1, wallV1], [wallU0, wallV1]);
     pushTri([-hx, 0, -hz], [hx, 0, -hz], [hx, 0, hz], [wallU0, wallV0], [wallU1, wallV0], [wallU1, wallV1]);
 
@@ -807,16 +879,12 @@ if (uUltraTerrainFx > 0.5) {
       verts.push(...a, ...b, ...c);
       uvs.push(...ta, ...tb, ...tc);
     };
-    // High edge at +X (front facing road), low edge at -X
     pushTri([-hx, 0, -hz], [hx, riseH, hz], [hx, riseH, -hz], [u0, v0], [u1, v1], [u0, v1]);
     pushTri([-hx, 0, -hz], [-hx, 0, hz], [hx, riseH, hz], [u0, v0], [u1, v0], [u1, v1]);
-    // Front (+X) fascia
     pushTri([hx, 0, -hz], [hx, 0, hz], [hx, riseH, hz], [trimU0, trimV0], [trimU1, trimV0], [trimU1, trimV1]);
     pushTri([hx, 0, -hz], [hx, riseH, hz], [hx, riseH, -hz], [trimU0, trimV0], [trimU1, trimV1], [trimU0, trimV1]);
-    // Side wedges (+Z, -Z)
     pushTri([hx, riseH, hz], [-hx, 0, hz], [hx, 0, hz], [trimU1, trimV1], [trimU0, trimV0], [trimU1, trimV0]);
     pushTri([hx, riseH, -hz], [hx, 0, -hz], [-hx, 0, -hz], [trimU1, trimV1], [trimU1, trimV0], [trimU0, trimV0]);
-    // Bottom soffit
     pushTri([-hx, 0, -hz], [hx, 0, hz], [-hx, 0, hz], [trimU0, trimV0], [trimU1, trimV1], [trimU0, trimV1]);
     pushTri([-hx, 0, -hz], [hx, 0, -hz], [hx, 0, hz], [trimU0, trimV0], [trimU1, trimV0], [trimU1, trimV1]);
 
@@ -827,16 +895,311 @@ if (uUltraTerrainFx > 0.5) {
     return g;
   };
 
+  // Archetype 0: Modern 2F Japanese Residence + Mono-Pitch Solar Roof + Balcony + CB Garden Wall + AC Units
+  const modernParts: THREE.BufferGeometry[] = [
+    makeMappedBox(8.5, 1.35, 9.9, 0, -0.22, 0, 0.02, 0.48, 0.02, 0.095),
+    makeMappedBox(8.2, 2.85, 9.5, 0, 1.85, 0, 0.52, 0.98, 0.13, 0.7),
+    makeMappedBox(7.7, 2.75, 8.8, -0.25, 4.65, 0, 0.02, 0.48, 0.13, 0.7),
+    makeMappedBox(1.5, 0.24, 5.4, 3.85, 3.25, -0.4, 0.02, 0.48, 0.02, 0.095),
+    makeMappedBox(0.14, 0.96, 5.4, 4.53, 3.84, -0.4, 0.04, 0.26, 0.14, 0.34),
+    makeMappedBox(1.45, 0.16, 2.8, 4.45, 2.68, 2.1, 0.02, 0.96, 0.74, 0.98),
+    makeMappedBox(0.24, 2.6, 0.85, 4.82, 1.3, 3.25, 0.78, 0.98, 0.015, 0.095),
+    (() => {
+      const r = makeMonoRoofWedge(9.1, 1.45, 10.6, 0.02, 0.98, 0.73, 0.99, 0.02, 0.48, 0.02, 0.095);
+      r.translate(-0.1, 6.02, 0);
+      return r;
+    })(),
+    makeMappedBox(0.28, 1.15, 3.4, 5.35, 0.52, -2.85, 0.02, 0.48, 0.015, 0.098),
+    makeMappedBox(0.28, 1.15, 2.6, 5.35, 0.52, 3.35, 0.02, 0.48, 0.015, 0.098),
+    makeMappedBox(0.42, 1.48, 0.48, 5.35, 0.7, 1.75, 0.78, 0.98, 0.015, 0.095),
+    makeMappedBox(0.42, 0.68, 0.92, 4.18, 0.78, -2.9, 0.52, 0.74, 0.015, 0.095),
+    makeMappedBox(0.42, 0.68, 0.92, -3.95, 0.78, 2.4, 0.52, 0.74, 0.015, 0.095),
+  ];
+
+  // Archetype 1: Traditional Japanese Kawara Gable 2F Residence + Deep Eaves + Engawa + Gate Wall
+  const tradParts: THREE.BufferGeometry[] = [
+    makeMappedBox(8.9, 1.35, 10.7, 0, -0.22, 0, 0.02, 0.48, 0.02, 0.095),
+    makeMappedBox(8.6, 2.8, 10.2, 0, 1.82, 0, 0.52, 0.98, 0.13, 0.7),
+    makeMappedBox(6.8, 2.6, 8.4, -0.3, 4.5, 0, 0.02, 0.48, 0.13, 0.7),
+    makeMappedBox(1.15, 0.42, 6.2, 4.55, 0.42, -0.6, 0.78, 0.98, 0.015, 0.095),
+    makeMappedBox(1.35, 0.22, 2.6, 4.65, 0.18, 3.1, 0.02, 0.48, 0.02, 0.095),
+    (() => {
+      const h1 = makeMonoRoofWedge(2.2, 0.62, 10.9, 0.02, 0.98, 0.73, 0.99, 0.78, 0.98, 0.015, 0.095);
+      h1.rotateY(Math.PI);
+      h1.translate(4.35, 2.95, 0);
+      return h1;
+    })(),
+    (() => {
+      const r2 = makeGableRoofPrism(8.4, 2.15, 9.9, 0.02, 0.98, 0.73, 0.99, 0.04, 0.44, 0.55, 0.7);
+      r2.translate(-0.3, 5.78, 0);
+      return r2;
+    })(),
+    makeMappedBox(0.48, 0.34, 10.05, -0.3, 7.98, 0, 0.02, 0.98, 0.74, 0.98),
+    makeMappedBox(0.32, 1.25, 3.8, 5.55, 0.58, -2.9, 0.02, 0.48, 0.015, 0.098),
+    makeMappedBox(0.56, 0.22, 3.9, 5.55, 1.28, -2.9, 0.02, 0.98, 0.74, 0.98),
+    makeMappedBox(0.32, 1.25, 2.8, 5.55, 0.58, 3.4, 0.02, 0.48, 0.015, 0.098),
+    makeMappedBox(0.56, 0.22, 2.9, 5.55, 1.28, 3.4, 0.02, 0.98, 0.74, 0.98),
+    makeMappedBox(0.42, 0.68, 0.92, -4.35, 0.78, -2.8, 0.52, 0.74, 0.015, 0.095),
+  ];
+
+  // Archetype 2: Neighborhood Corner Shop-House (1F Storefront + Striped Canvas Awning + Vending Machine + 2F Apartments)
+  const shopParts: THREE.BufferGeometry[] = [
+    makeMappedBox(9.1, 1.25, 10.6, 0, -0.26, 0, 0.02, 0.48, 0.02, 0.095),
+    makeMappedBox(8.7, 3.35, 10.1, 0, 1.98, 0, 0.52, 0.98, 0.13, 0.7),
+    makeMappedBox(8.2, 2.9, 9.7, -0.25, 5.08, 0, 0.02, 0.48, 0.13, 0.7),
+    makeMappedBox(1.55, 0.22, 8.8, 4.78, 3.12, -0.2, 0.52, 0.98, 0.73, 0.98, 0, 0, -0.28),
+    makeMappedBox(1.3, 0.22, 7.6, 4.18, 3.68, 0, 0.02, 0.48, 0.02, 0.095),
+    makeMappedBox(0.14, 0.92, 7.6, 4.76, 4.22, 0, 0.04, 0.44, 0.14, 0.28),
+    makeMappedBox(8.4, 0.45, 9.9, -0.25, 6.72, 0, 0.02, 0.48, 0.73, 0.98),
+    makeMappedBox(2.4, 1.35, 2.8, -1.2, 7.55, -1.4, 0.52, 0.74, 0.015, 0.095),
+    makeMappedBox(0.78, 1.88, 1.25, 4.68, 1.22, 4.2, 0.54, 0.74, 0.14, 0.65),
+    makeMappedBox(0.42, 0.68, 0.92, 4.2, 4.25, -4.1, 0.52, 0.74, 0.015, 0.095),
+  ];
+
+  const modernMergedProto = mergeGeometries(modernParts, false) ?? modernParts[0];
+  const tradMergedProto = mergeGeometries(tradParts, false) ?? tradParts[0];
+  const shopMergedProto = mergeGeometries(shopParts, false) ?? shopParts[0];
+
+  const buildCrossHouseRowGeo = (
+    proto: THREE.BufferGeometry,
+    lots: Array<{ x: number; z: number; ry: number }>,
+  ): THREE.BufferGeometry => {
+    const pieces: THREE.BufferGeometry[] = [];
+    for (const lot of lots) {
+      const g = proto.clone();
+      g.rotateY(lot.ry);
+      g.translate(lot.x, -0.05, lot.z);
+      pieces.push(g);
+    }
+    const merged = mergeGeometries(pieces, false) ?? proto.clone();
+    pieces.forEach((p) => {
+      if (p !== merged) p.dispose();
+    });
+    return merged;
+  };
+
+  const crossModernGeo = buildCrossHouseRowGeo(modernMergedProto, [
+    { x: -34, z: -15.4, ry: -Math.PI / 2 },
+    { x: -64, z: 15.2, ry: Math.PI / 2 },
+    { x: -96, z: -15.0, ry: -Math.PI / 2 },
+    { x: -128, z: 15.6, ry: Math.PI / 2 },
+    { x: -162, z: -15.2, ry: -Math.PI / 2 },
+    { x: 36, z: 15.2, ry: Math.PI / 2 },
+    { x: 68, z: -15.4, ry: -Math.PI / 2 },
+    { x: 102, z: 15.0, ry: Math.PI / 2 },
+    { x: 136, z: -15.6, ry: -Math.PI / 2 },
+    { x: 170, z: 15.2, ry: Math.PI / 2 },
+  ]);
+  const crossTradGeo = buildCrossHouseRowGeo(tradMergedProto, [
+    { x: -50, z: -15.4, ry: -Math.PI / 2 },
+    { x: -80, z: 15.0, ry: Math.PI / 2 },
+    { x: -112, z: -15.6, ry: -Math.PI / 2 },
+    { x: -146, z: 15.2, ry: Math.PI / 2 },
+    { x: -178, z: -15.2, ry: -Math.PI / 2 },
+    { x: 52, z: 15.4, ry: Math.PI / 2 },
+    { x: 84, z: -15.0, ry: -Math.PI / 2 },
+    { x: 118, z: 15.6, ry: Math.PI / 2 },
+    { x: 152, z: -15.2, ry: -Math.PI / 2 },
+  ]);
+  const crossShopGeo = buildCrossHouseRowGeo(shopMergedProto, [
+    { x: -20, z: 15.2, ry: Math.PI / 2 },
+    { x: -194, z: 15.2, ry: Math.PI / 2 },
+    { x: 20, z: -15.4, ry: -Math.PI / 2 },
+    { x: 188, z: -15.4, ry: -Math.PI / 2 },
+  ]);
+  const crossModernMat = new THREE.MeshStandardMaterial({ map: textures.localHouseModernTexture, roughness: 0.78 });
+  const crossTradMat = new THREE.MeshStandardMaterial({ map: textures.localHouseTradTexture, roughness: 0.78 });
+  const crossShopMat = new THREE.MeshStandardMaterial({ map: textures.localHouseShopTexture, roughness: 0.78 });
+
+  const crossArmL = crossRoadArmLGeo.clone().translate(-112.75, 0.008, 0);
+  const crossArmR = crossRoadArmRGeo.clone().translate(112.25, 0.008, 0);
+  const mergedCrossArmsGeo = mergeGeometries([crossArmL, crossArmR], false) ?? crossArmL;
+  crossArmL.dispose();
+  crossArmR.dispose();
+  crossRoadArmLGeo.dispose();
+  crossRoadArmRGeo.dispose();
+
+  const crossCurbParts: THREE.BufferGeometry[] = [];
+  for (const cz of [-5.5, 5.5]) {
+    crossCurbParts.push(crossCurbGeo.clone().translate(-112.0, 0.14, cz));
+    crossCurbParts.push(crossCurbGeo.clone().translate(111.5, 0.14, cz));
+  }
+  const mergedCrossCurbsGeo = mergeGeometries(crossCurbParts, false) ?? crossCurbGeo;
+  crossCurbParts.forEach((g) => g.dispose());
+  crossCurbGeo.dispose();
+
+  const sigSteelParts: THREE.BufferGeometry[] = [];
+  const sigDarkParts: THREE.BufferGeometry[] = [];
+  const sigGreenParts: THREE.BufferGeometry[] = [];
+  const sigRedInactiveParts: THREE.BufferGeometry[] = [];
+  const sigRedActiveParts: THREE.BufferGeometry[] = [];
+  const sigAmberParts: THREE.BufferGeometry[] = [];
+  const pushSigCornerPart = (
+    dst: THREE.BufferGeometry[],
+    src: THREE.BufferGeometry,
+    lx: number,
+    ly: number,
+    lz: number,
+    rotY: number,
+    px: number,
+    pz: number,
+  ) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    g.translate(lx, ly, lz);
+    if (rotY) g.rotateY(rotY);
+    g.translate(px, 0, pz);
+    dst.push(g);
+  };
+
+  const signalCorners: Array<{ px: number; pz: number; armLen: number; rotY: number }> = [
+    { px: -7.2, pz: -6.8, armLen: 7.4, rotY: 0 },
+    { px: 6.7, pz: 6.8, armLen: 7.4, rotY: Math.PI },
+    { px: -7.2, pz: 6.8, armLen: 6.8, rotY: Math.PI / 2 },
+    { px: 6.7, pz: -6.8, armLen: 6.8, rotY: -Math.PI / 2 },
+  ];
+  const sigPoleGeo = new THREE.CylinderGeometry(0.15, 0.21, 6.4, 8);
+  const sigHousingGeo = new THREE.BoxGeometry(1.65, 0.54, 0.42);
+  const sigArrowBoxGeo = new THREE.BoxGeometry(0.95, 0.44, 0.34);
+  const sigLensGeo = new THREE.CircleGeometry(0.16, 12);
+  const sigArrowLensGeo = new THREE.CircleGeometry(0.14, 10);
+
+  for (let scIdx = 0; scIdx < signalCorners.length; scIdx++) {
+    const sc = signalCorners[scIdx];
+    pushSigCornerPart(sigSteelParts, sigPoleGeo, 0, 3.2, 0, sc.rotY, sc.px, sc.pz);
+
+    const armGeo = new THREE.CylinderGeometry(0.1, 0.13, sc.armLen, 8);
+    armGeo.rotateZ(-Math.PI / 2);
+    pushSigCornerPart(sigSteelParts, armGeo, sc.armLen * 0.5, 5.8, 0, sc.rotY, sc.px, sc.pz);
+    armGeo.dispose();
+
+    pushSigCornerPart(sigDarkParts, sigHousingGeo, sc.armLen * 0.62, 5.8, 0.12, sc.rotY, sc.px, sc.pz);
+
+    const isCrossAxis = scIdx >= 2;
+    pushSigCornerPart(
+      isCrossAxis ? sigRedInactiveParts : sigGreenParts,
+      sigLensGeo,
+      sc.armLen * 0.62 - 0.5,
+      5.8,
+      0.34,
+      sc.rotY,
+      sc.px,
+      sc.pz,
+    );
+    pushSigCornerPart(sigAmberParts, sigLensGeo, sc.armLen * 0.62, 5.8, 0.34, sc.rotY, sc.px, sc.pz);
+    pushSigCornerPart(
+      isCrossAxis ? sigRedActiveParts : sigRedInactiveParts,
+      sigLensGeo,
+      sc.armLen * 0.62 + 0.5,
+      5.8,
+      0.34,
+      sc.rotY,
+      sc.px,
+      sc.pz,
+    );
+
+    if (!isCrossAxis) {
+      pushSigCornerPart(sigDarkParts, sigArrowBoxGeo, sc.armLen * 0.62, 5.22, 0.12, sc.rotY, sc.px, sc.pz);
+      pushSigCornerPart(sigGreenParts, sigArrowLensGeo, sc.armLen * 0.62 - 0.24, 5.22, 0.3, sc.rotY, sc.px, sc.pz);
+      pushSigCornerPart(sigGreenParts, sigArrowLensGeo, sc.armLen * 0.62 + 0.24, 5.22, 0.3, sc.rotY, sc.px, sc.pz);
+    }
+  }
+  sigPoleGeo.dispose();
+  sigHousingGeo.dispose();
+  sigArrowBoxGeo.dispose();
+  sigLensGeo.dispose();
+  sigArrowLensGeo.dispose();
+
+  const endGateBarParts: THREE.BufferGeometry[] = [];
+  const endGateBarGeo = new THREE.BoxGeometry(0.42, 0.85, 11.4);
+  const endGatePostGeo = new THREE.CylinderGeometry(0.14, 0.16, 1.5, 8);
+  for (const endX of [-211.5, 211.0]) {
+    const barG = endGateBarGeo.toNonIndexed();
+    if (barG.attributes.uv) barG.deleteAttribute('uv');
+    barG.translate(endX, 0.9, 0);
+    endGateBarParts.push(barG);
+    for (const bz of [-4.2, 0, 4.2]) {
+      const postG = endGatePostGeo.toNonIndexed();
+      if (postG.attributes.uv) postG.deleteAttribute('uv');
+      postG.translate(endX, 0.75, bz);
+      sigSteelParts.push(postG);
+    }
+  }
+  endGateBarGeo.dispose();
+  endGatePostGeo.dispose();
+
+  const mergeSigParts = (parts: THREE.BufferGeometry[]) => {
+    const m = mergeGeometries(parts, false) ?? parts[0];
+    parts.forEach((p) => {
+      if (p !== m) p.dispose();
+    });
+    return m;
+  };
+  const mergedSigSteelGeo = mergeSigParts(sigSteelParts);
+  const mergedSigDarkGeo = mergeSigParts(sigDarkParts);
+  const mergedSigGreenGeo = mergeSigParts(sigGreenParts);
+  const mergedSigRedInactiveGeo = mergeSigParts(sigRedInactiveParts);
+  const mergedSigRedActiveGeo = mergeSigParts(sigRedActiveParts);
+  const mergedSigAmberGeo = mergeSigParts(sigAmberParts);
+  const mergedEndGateBarGeo = mergeSigParts(endGateBarParts);
+
+  const crossStripeParts: THREE.BufferGeometry[] = [
+    stopBarMainGeo.clone().translate(-2.85, 0.032, 8.6),
+    stopBarMainGeo.clone().translate(2.35, 0.032, -8.6),
+    stopBarCrossGeo.clone().translate(-10.2, 0.032, 2.7),
+    stopBarCrossGeo.clone().translate(9.7, 0.032, -2.7),
+  ];
+  for (const cz of [-6.4, 6.4]) {
+    for (let zIdx = 0; zIdx < 8; zIdx++) {
+      crossStripeParts.push(zebraMainGeo.clone().translate(-4.8 + zIdx * 1.3, 0.032, cz));
+    }
+  }
+  for (const cxPos of [-8.4, 7.9]) {
+    for (let zIdx = 0; zIdx < 7; zIdx++) {
+      crossStripeParts.push(zebraCrossGeo.clone().translate(cxPos, 0.032, -4.0 + zIdx * 1.33));
+    }
+  }
+  const mergedCrossStripesGeo = mergeGeometries(crossStripeParts, false) ?? stopBarMainGeo;
+  crossStripeParts.forEach((g) => g.dispose());
+  stopBarMainGeo.dispose();
+  stopBarCrossGeo.dispose();
+  zebraMainGeo.dispose();
+  zebraCrossGeo.dispose();
+
+  const localSignalPool: THREE.Group[] = [];
+  for (let i = 0; i < 3; i++) {
+    const sigGrp = new THREE.Group();
+
+    sigGrp.add(new THREE.Mesh(mergedCrossArmsGeo, crossRoadMat));
+    const centerApron = new THREE.Mesh(crossDeckBoxGeo, crossDeckMat);
+    centerApron.position.set(-0.25, 0.015, 0);
+    sigGrp.add(centerApron);
+    sigGrp.add(new THREE.Mesh(mergedCrossCurbsGeo, crossCurbMat));
+    sigGrp.add(new THREE.Mesh(mergedSigSteelGeo, sigSteelMat));
+    sigGrp.add(new THREE.Mesh(mergedSigDarkGeo, sigDarkMat));
+    sigGrp.add(new THREE.Mesh(mergedSigGreenGeo, sigGreenLed));
+    sigGrp.add(new THREE.Mesh(mergedSigRedInactiveGeo, sigRedLed));
+    sigGrp.add(new THREE.Mesh(mergedSigRedActiveGeo, sigRedActiveLed));
+    sigGrp.add(new THREE.Mesh(mergedSigAmberGeo, sigAmberLed));
+    sigGrp.add(new THREE.Mesh(mergedCrossStripesGeo, crossStripeMat));
+    sigGrp.add(new THREE.Mesh(mergedEndGateBarGeo, endGateBarMat));
+
+    // Cross-street houses lining left & right arms
+    sigGrp.add(new THREE.Mesh(crossModernGeo, crossModernMat));
+    sigGrp.add(new THREE.Mesh(crossTradGeo, crossTradMat));
+    sigGrp.add(new THREE.Mesh(crossShopGeo, crossShopMat));
+
+    sigGrp.visible = false;
+    scene.add(sigGrp);
+    localSignalPool.push(sigGrp);
+  }
+
   const buildLocalArchMesh = (
-    parts: THREE.BufferGeometry[],
+    merged: THREE.BufferGeometry,
     tex: THREE.CanvasTexture,
     count: number,
     tintFn: (i: number, c: THREE.Color) => void,
   ): THREE.InstancedMesh => {
-    const merged = mergeGeometries(parts, false) ?? parts[0];
-    parts.forEach((p) => {
-      if (p !== merged) p.dispose();
-    });
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
       roughness: 0.78,
@@ -844,6 +1207,7 @@ if (uUltraTerrainFx > 0.5) {
       envMapIntensity: 0.25,
     });
     const mesh = new THREE.InstancedMesh(merged, mat, count);
+    mesh.userData.maxCount = count;
     mesh.frustumCulled = false;
     mesh.visible = false;
     const c = new THREE.Color();
@@ -856,104 +1220,29 @@ if (uUltraTerrainFx > 0.5) {
     return mesh;
   };
 
-  // Archetype 0: Modern 2F Japanese Residence + Mono-Pitch Solar Roof + Balcony + CB Garden Wall + AC Units
-  const modernParts: THREE.BufferGeometry[] = [
-    // Deep foundation plinth
-    makeMappedBox(8.5, 1.35, 9.9, 0, -0.22, 0, 0.02, 0.48, 0.02, 0.095),
-    // 1F Ground floor
-    makeMappedBox(8.2, 2.85, 9.5, 0, 1.85, 0, 0.52, 0.98, 0.13, 0.7),
-    // 2F Upper floor
-    makeMappedBox(7.7, 2.75, 8.8, -0.25, 4.65, 0, 0.02, 0.48, 0.13, 0.7),
-    // Cantilevered 2F front balcony floor & glass-parapet rail
-    makeMappedBox(1.5, 0.24, 5.4, 3.85, 3.25, -0.4, 0.02, 0.48, 0.02, 0.095),
-    makeMappedBox(0.14, 0.96, 5.4, 4.53, 3.84, -0.4, 0.04, 0.26, 0.14, 0.34),
-    // 1F Entry porch roof canopy & cedar privacy screen
-    makeMappedBox(1.45, 0.16, 2.8, 4.45, 2.68, 2.1, 0.02, 0.96, 0.74, 0.98),
-    makeMappedBox(0.24, 2.6, 0.85, 4.82, 1.3, 3.25, 0.78, 0.98, 0.015, 0.095),
-    // Overhanging mono-pitch roof with solar panels
-    (() => {
-      const r = makeMonoRoofWedge(9.1, 1.45, 10.6, 0.02, 0.98, 0.73, 0.99, 0.02, 0.48, 0.02, 0.095);
-      r.translate(-0.1, 6.02, 0);
-      return r;
-    })(),
-    // Front Japanese CB block garden wall with driveway gap & mailbox pillar
-    makeMappedBox(0.28, 1.15, 3.4, 5.35, 0.52, -2.85, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.28, 1.15, 2.6, 5.35, 0.52, 3.35, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.42, 1.48, 0.48, 5.35, 0.7, 1.75, 0.78, 0.98, 0.015, 0.095),
-    // Outdoor AC compressor units
-    makeMappedBox(0.42, 0.68, 0.92, 4.18, 0.78, -2.9, 0.52, 0.74, 0.015, 0.095),
-    makeMappedBox(0.42, 0.68, 0.92, -3.95, 0.78, 2.4, 0.52, 0.74, 0.015, 0.095),
-  ];
-
-  // Archetype 1: Traditional Japanese Kawara Gable 2F Residence + Deep Eaves + Engawa + Gate Wall
-  const tradParts: THREE.BufferGeometry[] = [
-    // Concrete kiso foundation
-    makeMappedBox(8.9, 1.35, 10.7, 0, -0.22, 0, 0.02, 0.48, 0.02, 0.095),
-    // 1F main volume
-    makeMappedBox(8.6, 2.8, 10.2, 0, 1.82, 0, 0.52, 0.98, 0.13, 0.7),
-    // 2F set-back shikkui upper floor
-    makeMappedBox(6.8, 2.6, 8.4, -0.3, 4.5, 0, 0.02, 0.48, 0.13, 0.7),
-    // Wooden engawa deck & front entry step
-    makeMappedBox(1.15, 0.42, 6.2, 4.55, 0.42, -0.6, 0.78, 0.98, 0.015, 0.095),
-    makeMappedBox(1.35, 0.22, 2.6, 4.65, 0.18, 3.1, 0.02, 0.48, 0.02, 0.095),
-    // 1F sloped front kawara eave (hisashi skirt roof)
-    (() => {
-      const h1 = makeMonoRoofWedge(2.2, 0.62, 10.9, 0.02, 0.98, 0.73, 0.99, 0.78, 0.98, 0.015, 0.095);
-      h1.rotateY(Math.PI);
-      h1.translate(4.35, 2.95, 0);
-      return h1;
-    })(),
-    // 2F overhanging gable kawara roof + heavy ridge beam (munegawara)
-    (() => {
-      const r2 = makeGableRoofPrism(8.4, 2.15, 9.9, 0.02, 0.98, 0.73, 0.99, 0.04, 0.44, 0.55, 0.7);
-      r2.translate(-0.3, 5.78, 0);
-      return r2;
-    })(),
-    makeMappedBox(0.48, 0.34, 10.05, -0.3, 7.98, 0, 0.02, 0.98, 0.74, 0.98),
-    // Traditional kawara-capped garden walls flanking front entry gate
-    makeMappedBox(0.32, 1.25, 3.8, 5.55, 0.58, -2.9, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.56, 0.22, 3.9, 5.55, 1.28, -2.9, 0.02, 0.98, 0.74, 0.98),
-    makeMappedBox(0.32, 1.25, 2.8, 5.55, 0.58, 3.4, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.56, 0.22, 2.9, 5.55, 1.28, 3.4, 0.02, 0.98, 0.74, 0.98),
-    // Outdoor AC unit
-    makeMappedBox(0.42, 0.68, 0.92, -4.35, 0.78, -2.8, 0.52, 0.74, 0.015, 0.095),
-  ];
-
-  // Archetype 2: Neighborhood Corner Shop-House (1F Storefront + Striped Canvas Awning + Vending Machine + 2F Apartments)
-  const shopParts: THREE.BufferGeometry[] = [
-    // Concrete plinth
-    makeMappedBox(9.1, 1.25, 10.6, 0, -0.26, 0, 0.02, 0.48, 0.02, 0.095),
-    // 1F brightly lit shopfront
-    makeMappedBox(8.7, 3.35, 10.1, 0, 1.98, 0, 0.52, 0.98, 0.13, 0.7),
-    // 2F residential floor
-    makeMappedBox(8.2, 2.9, 9.7, -0.25, 5.08, 0, 0.02, 0.48, 0.13, 0.7),
-    // Slanted striped canvas awning across 1F storefront
-    makeMappedBox(1.55, 0.22, 8.8, 4.78, 3.12, -0.2, 0.52, 0.98, 0.73, 0.98, 0, 0, -0.28),
-    // 2F Balcony & rail
-    makeMappedBox(1.3, 0.22, 7.6, 4.18, 3.68, 0, 0.02, 0.48, 0.02, 0.095),
-    makeMappedBox(0.14, 0.92, 7.6, 4.76, 4.22, 0, 0.04, 0.44, 0.14, 0.28),
-    // Rooftop concrete deck & parapet walls + HVAC mechanical unit
-    makeMappedBox(8.4, 0.45, 9.9, -0.25, 6.72, 0, 0.02, 0.48, 0.73, 0.98),
-    makeMappedBox(2.4, 1.35, 2.8, -1.2, 7.55, -1.4, 0.52, 0.74, 0.015, 0.095),
-    // Street-facing vending machine bay beside entrance
-    makeMappedBox(0.78, 1.88, 1.25, 4.68, 1.22, 4.2, 0.54, 0.74, 0.14, 0.65),
-    // AC units
-    makeMappedBox(0.42, 0.68, 0.92, 4.2, 4.25, -4.1, 0.52, 0.74, 0.015, 0.095),
-  ];
+  modernParts.forEach((p) => {
+    if (p !== modernMergedProto) p.dispose();
+  });
+  tradParts.forEach((p) => {
+    if (p !== tradMergedProto) p.dispose();
+  });
+  shopParts.forEach((p) => {
+    if (p !== shopMergedProto) p.dispose();
+  });
 
   const localBuildingMeshes: THREE.InstancedMesh[] = [
-    buildLocalArchMesh(modernParts, textures.localHouseModernTexture, 48, (i, c) => {
+    buildLocalArchMesh(modernMergedProto, textures.localHouseModernTexture, 48, (i, c) => {
       c.setHSL(0.08 + ((i * 5) % 4) * 0.02, 0.06, 0.9 + ((i * 7) % 3) * 0.03);
     }),
-    buildLocalArchMesh(tradParts, textures.localHouseTradTexture, 48, (i, c) => {
+    buildLocalArchMesh(tradMergedProto, textures.localHouseTradTexture, 48, (i, c) => {
       c.setHSL(0.09 + ((i * 3) % 4) * 0.015, 0.08, 0.88 + ((i * 5) % 4) * 0.03);
     }),
-    buildLocalArchMesh(shopParts, textures.localHouseShopTexture, 48, (i, c) => {
+    buildLocalArchMesh(shopMergedProto, textures.localHouseShopTexture, 48, (i, c) => {
       c.setHSL(0.04 + ((i * 11) % 5) * 0.12, 0.08, 0.9 + ((i * 3) % 3) * 0.03);
     }),
   ];
 
-  // 6c. Japanese Urban Corridor City Skyline
+  // 6c. Japanese Urban Corridor City Skyline (Multi-tier high-poly architectural massing)
   const buildUvCityGeo = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
     const clean = parts.map((g) => (g.index ? g.toNonIndexed() : g));
     const merged = mergeGeometries(clean, false) ?? clean[0];
@@ -961,31 +1250,47 @@ if (uUltraTerrainFx > 0.5) {
     return merged;
   };
 
-  const facBase = new THREE.BoxGeometry(18, 9.5, 24);
-  facBase.translate(0, 4.75, 0);
-  const facRoof = new THREE.BoxGeometry(7, 2.2, 10);
-  facRoof.translate(0, 10.6, 0);
-  const facGeo = buildUvCityGeo([facBase, facRoof]);
+  const facPodium = new THREE.BoxGeometry(18.6, 2.8, 24.6);
+  facPodium.translate(0, 1.4, 0);
+  const facHall = new THREE.BoxGeometry(17.8, 7.2, 23.6);
+  facHall.translate(0, 6.4, 0);
+  const facMonitor1 = new THREE.BoxGeometry(13.5, 1.5, 4.4);
+  facMonitor1.translate(0, 10.75, -5.2);
+  const facMonitor2 = new THREE.BoxGeometry(13.5, 1.5, 4.4);
+  facMonitor2.translate(0, 10.75, 4.8);
+  const facStack1 = new THREE.CylinderGeometry(0.65, 0.85, 5.2, 12);
+  facStack1.translate(-5.8, 12.6, -7.2);
+  const facStack2 = new THREE.CylinderGeometry(0.65, 0.85, 4.4, 12);
+  facStack2.translate(-5.8, 12.2, -4.6);
+  const facCanopy = new THREE.BoxGeometry(3.2, 0.35, 16.5);
+  facCanopy.translate(10.1, 4.2, 0);
+  const facGeo = buildUvCityGeo([facPodium, facHall, facMonitor1, facMonitor2, facStack1, facStack2, facCanopy]);
   const facMat = new THREE.MeshStandardMaterial({
     map: textures.urbanFactoryTexture,
     roughness: 0.72,
     metalness: 0.18,
   });
   const cityFactoryMesh = new THREE.InstancedMesh(facGeo, facMat, 96);
+  cityFactoryMesh.userData.maxCount = 96;
   cityFactoryMesh.frustumCulled = false;
-  const cityTint = new THREE.Color();
+  const cityTint = new THREE.Color(0xd9e0e8);
   for (let i = 0; i < 96; i++) {
-    cityTint.setHSL(0.56 + ((i * 7) % 5) * 0.02, 0.06, 0.84 + ((i * 11) % 4) * 0.04);
     cityFactoryMesh.setColorAt(i, cityTint);
   }
   if (cityFactoryMesh.instanceColor) cityFactoryMesh.instanceColor.needsUpdate = true;
   scene.add(cityFactoryMesh);
 
-  const manBase = new THREE.BoxGeometry(14, 24, 15);
-  manBase.translate(0, 12, 0);
-  const manPent = new THREE.BoxGeometry(6, 3.2, 6);
-  manPent.translate(0, 25.6, 0);
-  const manGeo = buildUvCityGeo([manBase, manPent]);
+  const manPodium = new THREE.BoxGeometry(14.8, 4.8, 15.8);
+  manPodium.translate(0, 2.4, 0);
+  const manBody = new THREE.BoxGeometry(14.0, 19.8, 15.0);
+  manBody.translate(0, 14.7, 0);
+  const manCornice = new THREE.BoxGeometry(14.6, 0.75, 15.6);
+  manCornice.translate(0, 24.9, 0);
+  const manPent = new THREE.BoxGeometry(6.8, 3.4, 7.2);
+  manPent.translate(0, 26.9, 0);
+  const manHvac = new THREE.BoxGeometry(2.8, 1.4, 2.6);
+  manHvac.translate(-3.6, 25.9, -2.8);
+  const manGeo = buildUvCityGeo([manPodium, manBody, manCornice, manPent, manHvac]);
   const manMat = new THREE.MeshStandardMaterial({
     map: textures.urbanMansionTexture,
     emissive: 0xffffff,
@@ -995,19 +1300,30 @@ if (uUltraTerrainFx > 0.5) {
     metalness: 0.08,
   });
   const cityMansionMesh = new THREE.InstancedMesh(manGeo, manMat, 110);
+  cityMansionMesh.userData.maxCount = 110;
   cityMansionMesh.frustumCulled = false;
+  cityTint.setHex(0xebe6df);
   for (let i = 0; i < 110; i++) {
-    cityTint.setHSL(0.08 + ((i * 13) % 6) * 0.05, 0.08, 0.82 + ((i * 5) % 5) * 0.04);
     cityMansionMesh.setColorAt(i, cityTint);
   }
   if (cityMansionMesh.instanceColor) cityMansionMesh.instanceColor.needsUpdate = true;
   scene.add(cityMansionMesh);
 
-  const towBase = new THREE.BoxGeometry(18, 44, 18);
-  towBase.translate(0, 22, 0);
-  const towCrown = new THREE.BoxGeometry(11.5, 6.0, 11.5);
-  towCrown.translate(0, 47, 0);
-  const towGeo = buildUvCityGeo([towBase, towCrown]);
+  const towPodium = new THREE.BoxGeometry(20.6, 6.4, 20.6);
+  towPodium.translate(0, 3.2, 0);
+  const towLower = new THREE.BoxGeometry(18.2, 27.5, 18.2);
+  towLower.translate(0, 20.15, 0);
+  const towSetback = new THREE.BoxGeometry(14.6, 11.8, 14.6);
+  towSetback.translate(0, 39.8, 0);
+  const towCrownRing = new THREE.BoxGeometry(15.2, 1.25, 15.2);
+  towCrownRing.translate(0, 46.2, 0);
+  const towPent = new THREE.BoxGeometry(9.6, 4.2, 9.6);
+  towPent.translate(0, 48.9, 0);
+  const towMast1 = new THREE.CylinderGeometry(0.18, 0.36, 7.5, 8);
+  towMast1.translate(2.4, 54.6, 0);
+  const towMast2 = new THREE.CylinderGeometry(0.15, 0.28, 5.4, 8);
+  towMast2.translate(-2.4, 53.6, 0);
+  const towGeo = buildUvCityGeo([towPodium, towLower, towSetback, towCrownRing, towPent, towMast1, towMast2]);
   const towMat = new THREE.MeshStandardMaterial({
     map: textures.urbanTowerTexture,
     emissive: 0xffffff,
@@ -1017,9 +1333,10 @@ if (uUltraTerrainFx > 0.5) {
     metalness: 0.45,
   });
   const cityTowerMesh = new THREE.InstancedMesh(towGeo, towMat, 72);
+  cityTowerMesh.userData.maxCount = 72;
   cityTowerMesh.frustumCulled = false;
+  cityTint.setHex(0xd6e1ee);
   for (let i = 0; i < 72; i++) {
-    cityTint.setHSL(0.58 + ((i * 9) % 4) * 0.03, 0.14, 0.8 + ((i * 7) % 5) * 0.04);
     cityTowerMesh.setColorAt(i, cityTint);
   }
   if (cityTowerMesh.instanceColor) cityTowerMesh.instanceColor.needsUpdate = true;
@@ -1038,74 +1355,149 @@ if (uUltraTerrainFx > 0.5) {
     });
   }
 
-  // 8. Expressway Streetlamps
-  const lamps: LampEntry[] = [];
-  for (let i = 0; i < 26; i++) {
-    const lamp = createStreetLamp();
-    scene.add(lamp.group);
-    lamps.push(lamp);
-  }
+  // 8. Expressway Streetlamps (2 instanced draw calls instead of 156!)
+  const { poleGeo: lampPoleGeo, poleMat: lampPoleMat, bulbGeo: lampBulbGeo, bulbMat: lampBulbMat } =
+    createStreetLampGeos();
+  const lampCount = 24;
+  const lampPoleMesh = new THREE.InstancedMesh(lampPoleGeo, lampPoleMat, lampCount);
+  lampPoleMesh.userData.maxCount = lampCount;
+  lampPoleMesh.frustumCulled = false;
+  scene.add(lampPoleMesh);
+  const lampBulbMesh = new THREE.InstancedMesh(lampBulbGeo, lampBulbMat, lampCount);
+  lampBulbMesh.userData.maxCount = lampCount;
+  lampBulbMesh.frustumCulled = false;
+  scene.add(lampBulbMesh);
 
-  // 9. High-Poly Multi-Species Instanced Forest
+  // 9. High-Poly Multi-Species Instanced Forest (2-LOD near/far + volumetric canopy AO & SSS shader)
+  const applyPerceptualCanopyShader = (mat: THREE.MeshStandardMaterial) => {
+    if (isSoftwareGl) return;
+    mat.customProgramCacheKey = () => 'perceptual-canopy-sss-v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vCanopyLocalPos;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+vCanopyLocalPos = position;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vCanopyLocalPos;`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+float canRadial = smoothstep(0.25, 2.55, length(vCanopyLocalPos.xz));
+float canHeight = smoothstep(2.2, 9.8, vCanopyLocalPos.y);
+float canAo = mix(0.56, 1.12, clamp(canRadial * 0.62 + canHeight * 0.52, 0.0, 1.0));
+float canDapple = sin(vCanopyLocalPos.x * 5.7 + vCanopyLocalPos.y * 4.3) * cos(vCanopyLocalPos.z * 5.3 - vCanopyLocalPos.y * 3.7);
+diffuseColor.rgb *= canAo * (1.0 + canDapple * 0.14);`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `vec3 canN = normalize(normal);
+vec3 canV = normalize(vViewPosition);
+float canRim = pow(1.0 - clamp(dot(canN, canV), 0.0, 1.0), 2.3);
+vec3 canUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+float canUpDot = clamp(dot(canN, canUp) * 0.5 + 0.5, 0.0, 1.0);
+outgoingLight += vec3(0.24, 0.36, 0.11) * canRim * canUpDot * diffuseColor.rgb * 1.15;
+#include <opaque_fragment>`,
+        );
+    };
+  };
+
   const treeCount = 460;
-  const trunkGeo = createSculptedTreeTrunkGeo(4.8, 0.42, 0.16, 14);
+  const trunkGeo = createSculptedTreeTrunkGeo(4.8, 0.42, 0.16, 12);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.02 });
   const treeTrunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+  treeTrunkMesh.userData.maxCount = treeCount;
   treeTrunkMesh.frustumCulled = false;
   scene.add(treeTrunkMesh);
 
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, envMapIntensity: 0.12 });
-  const lowerCrownGeo = createSculptedCedarCrownGeo(2.85, 4.9, 18, 6, 4.7, 0.0);
-  const treeLowerCrownMesh = new THREE.InstancedMesh(lowerCrownGeo, crownMat, treeCount);
-  treeLowerCrownMesh.frustumCulled = false;
-  scene.add(treeLowerCrownMesh);
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, envMapIntensity: 0.14 });
+  const cedarCrownMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.88,
+    envMapIntensity: 0.14,
+  });
+  applyPerceptualCanopyShader(crownMat);
+  applyPerceptualCanopyShader(cedarCrownMat);
 
-  const midCrownGeo = createSculptedCedarCrownGeo(2.22, 4.5, 18, 6, 7.2, 1.35);
-  const treeMidCrownMesh = new THREE.InstancedMesh(midCrownGeo, crownMat, treeCount);
-  treeMidCrownMesh.frustumCulled = false;
-  scene.add(treeMidCrownMesh);
-
-  const upperCrownGeo = createSculptedCedarCrownGeo(1.42, 3.9, 16, 5, 9.6, 2.7);
-  const treeUpperCrownMesh = new THREE.InstancedMesh(upperCrownGeo, crownMat, treeCount);
-  treeUpperCrownMesh.frustumCulled = false;
-  scene.add(treeUpperCrownMesh);
+  const cedarCrownGeo = createMergedSculptedCedarCrownGeo();
+  const treeCrownMesh = new THREE.InstancedMesh(cedarCrownGeo, cedarCrownMat, treeCount);
+  treeCrownMesh.userData.maxCount = treeCount;
+  treeCrownMesh.frustumCulled = false;
+  scene.add(treeCrownMesh);
 
   const broadleafCount = 180;
   const blTrunkGeo = createSculptedTreeTrunkGeo(3.6, 0.36, 0.19, 12);
   const broadleafTrunkMesh = new THREE.InstancedMesh(blTrunkGeo, trunkMat, broadleafCount);
+  broadleafTrunkMesh.userData.maxCount = broadleafCount;
   broadleafTrunkMesh.frustumCulled = false;
   scene.add(broadleafTrunkMesh);
 
   const blCrownGeo = createSculptedBroadleafCrownGeo(2.55, 5.1);
   const broadleafCrownMesh = new THREE.InstancedMesh(blCrownGeo, crownMat, broadleafCount);
+  broadleafCrownMesh.userData.maxCount = broadleafCount;
   broadleafCrownMesh.frustumCulled = false;
   scene.add(broadleafCrownMesh);
 
-  const baseTreeColor = new THREE.Color();
-  const barkColor = new THREE.Color();
-  for (let i = 0; i < treeCount; i++) {
-    barkColor.setHSL(0.075 + (Math.random() - 0.5) * 0.02, 0.32 + Math.random() * 0.12, 0.18 + Math.random() * 0.07);
-    treeTrunkMesh.setColorAt(i, barkColor);
+  // Near-field high-detail roadside tree LOD pools (used only within ~115m ahead of camera)
+  const nearTreeCount = 52;
+  const nearCedarCrownGeo = createHighDetailCedarCrownGeo();
+  const nearTreeTrunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, nearTreeCount);
+  nearTreeTrunkMesh.userData.maxCount = nearTreeCount;
+  nearTreeTrunkMesh.frustumCulled = false;
+  scene.add(nearTreeTrunkMesh);
+  const nearTreeCrownMesh = new THREE.InstancedMesh(nearCedarCrownGeo, cedarCrownMat, nearTreeCount);
+  nearTreeCrownMesh.userData.maxCount = nearTreeCount;
+  nearTreeCrownMesh.frustumCulled = false;
+  scene.add(nearTreeCrownMesh);
 
-    baseTreeColor.setHSL(0.32 + (Math.random() - 0.5) * 0.055, 0.38 + Math.random() * 0.16, 0.15 + Math.random() * 0.08);
-    treeLowerCrownMesh.setColorAt(i, baseTreeColor);
-    baseTreeColor.offsetHSL(0.005, 0.02, 0.025);
-    treeMidCrownMesh.setColorAt(i, baseTreeColor);
-    baseTreeColor.offsetHSL(0.005, 0.02, 0.03);
-    treeUpperCrownMesh.setColorAt(i, baseTreeColor);
+  const nearBroadleafCount = 24;
+  const nearBlCrownGeo = createHighDetailBroadleafCrownGeo(2.55, 5.1);
+  const nearBroadleafTrunkMesh = new THREE.InstancedMesh(blTrunkGeo, trunkMat, nearBroadleafCount);
+  nearBroadleafTrunkMesh.userData.maxCount = nearBroadleafCount;
+  nearBroadleafTrunkMesh.frustumCulled = false;
+  scene.add(nearBroadleafTrunkMesh);
+  const nearBroadleafCrownMesh = new THREE.InstancedMesh(nearBlCrownGeo, crownMat, nearBroadleafCount);
+  nearBroadleafCrownMesh.userData.maxCount = nearBroadleafCount;
+  nearBroadleafCrownMesh.frustumCulled = false;
+  scene.add(nearBroadleafCrownMesh);
+
+  const baseTreeColor = new THREE.Color(0x3a6432);
+  const barkColor = new THREE.Color(0x3f2d21);
+  for (let i = 0; i < treeCount; i++) {
+    treeTrunkMesh.setColorAt(i, barkColor);
+    treeCrownMesh.setColorAt(i, baseTreeColor);
   }
   for (let i = 0; i < broadleafCount; i++) {
-    barkColor.setHSL(0.08 + (Math.random() - 0.5) * 0.025, 0.25 + Math.random() * 0.1, 0.22 + Math.random() * 0.07);
     broadleafTrunkMesh.setColorAt(i, barkColor);
-    baseTreeColor.setHSL(0.28 + (Math.random() - 0.5) * 0.07, 0.42 + Math.random() * 0.18, 0.2 + Math.random() * 0.1);
     broadleafCrownMesh.setColorAt(i, baseTreeColor);
   }
+  for (let i = 0; i < nearTreeCount; i++) {
+    nearTreeTrunkMesh.setColorAt(i, barkColor);
+    nearTreeCrownMesh.setColorAt(i, baseTreeColor);
+  }
+  for (let i = 0; i < nearBroadleafCount; i++) {
+    nearBroadleafTrunkMesh.setColorAt(i, barkColor);
+    nearBroadleafCrownMesh.setColorAt(i, baseTreeColor);
+  }
   if (treeTrunkMesh.instanceColor) treeTrunkMesh.instanceColor.needsUpdate = true;
-  if (treeLowerCrownMesh.instanceColor) treeLowerCrownMesh.instanceColor.needsUpdate = true;
-  if (treeMidCrownMesh.instanceColor) treeMidCrownMesh.instanceColor.needsUpdate = true;
-  if (treeUpperCrownMesh.instanceColor) treeUpperCrownMesh.instanceColor.needsUpdate = true;
+  if (treeCrownMesh.instanceColor) treeCrownMesh.instanceColor.needsUpdate = true;
   if (broadleafTrunkMesh.instanceColor) broadleafTrunkMesh.instanceColor.needsUpdate = true;
   if (broadleafCrownMesh.instanceColor) broadleafCrownMesh.instanceColor.needsUpdate = true;
+  if (nearTreeTrunkMesh.instanceColor) nearTreeTrunkMesh.instanceColor.needsUpdate = true;
+  if (nearTreeCrownMesh.instanceColor) nearTreeCrownMesh.instanceColor.needsUpdate = true;
+  if (nearBroadleafTrunkMesh.instanceColor) nearBroadleafTrunkMesh.instanceColor.needsUpdate = true;
+  if (nearBroadleafCrownMesh.instanceColor) nearBroadleafCrownMesh.instanceColor.needsUpdate = true;
 
   // 10. Cat's Eyes
   const catsEyeGeo = new THREE.BoxGeometry(0.18, 0.045, 0.24);
@@ -1115,33 +1507,72 @@ if (uUltraTerrainFx > 0.5) {
     emissiveIntensity: 0.45,
     roughness: 0.25,
   });
-  const catsEyeMesh = new THREE.InstancedMesh(catsEyeGeo, catsEyeMat, TOTAL_SEGMENTS * 2);
+  const catsEyeMax = TOTAL_SEGMENTS * 2;
+  const catsEyeMesh = new THREE.InstancedMesh(catsEyeGeo, catsEyeMat, catsEyeMax);
+  catsEyeMesh.userData.maxCount = catsEyeMax;
   catsEyeMesh.frustumCulled = false;
   scene.add(catsEyeMesh);
 
   // 11. Anti-glare Median Paddles
   const paddleGeo = new THREE.BoxGeometry(0.06, 0.72, 0.26);
   const paddleMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.75 });
-  const glarePaddleMesh = new THREE.InstancedMesh(paddleGeo, paddleMat, TOTAL_SEGMENTS * 3);
+  const paddleMax = TOTAL_SEGMENTS * 3;
+  const glarePaddleMesh = new THREE.InstancedMesh(paddleGeo, paddleMat, paddleMax);
+  glarePaddleMesh.userData.maxCount = paddleMax;
   glarePaddleMesh.frustumCulled = false;
   scene.add(glarePaddleMesh);
 
-  // 12. Reflective Shoulder Guide Posts
-  const delGeo = new THREE.CylinderGeometry(0.05, 0.05, 1.05, 6);
-  delGeo.translate(0, 0.525, 0);
+  // 12. Reflective Shoulder Guide Posts (High-poly multi-part collar + reflector sleeve + domed cap)
+  const delParts: THREE.BufferGeometry[] = [];
+  const delBase = new THREE.CylinderGeometry(0.085, 0.1, 0.12, 16);
+  delBase.translate(0, 0.06, 0);
+  delParts.push(delBase.toNonIndexed());
+  const delShaft = new THREE.CylinderGeometry(0.048, 0.056, 0.88, 16);
+  delShaft.translate(0, 0.56, 0);
+  delParts.push(delShaft.toNonIndexed());
+  const delReflector = new THREE.CylinderGeometry(0.064, 0.064, 0.18, 16);
+  delReflector.translate(0, 0.9, 0);
+  delParts.push(delReflector.toNonIndexed());
+  const delCap = new THREE.SphereGeometry(0.052, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  delCap.translate(0, 1.0, 0);
+  delParts.push(delCap.toNonIndexed());
+  delParts.forEach((g) => {
+    if (g.attributes.uv) g.deleteAttribute('uv');
+  });
+  const delGeo = mergeGeometries(delParts, false) ?? new THREE.CylinderGeometry(0.05, 0.05, 1.05, 16);
+  delParts.forEach((g) => g.dispose());
   const delMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
     emissive: 0xea580c,
     emissiveIntensity: 0.35,
     roughness: 0.3,
   });
-  const delineatorMesh = new THREE.InstancedMesh(delGeo, delMat, TOTAL_SEGMENTS * 2);
+  const delMax = TOTAL_SEGMENTS * 2;
+  const delineatorMesh = new THREE.InstancedMesh(delGeo, delMat, delMax);
+  delineatorMesh.userData.maxCount = delMax;
   delineatorMesh.frustumCulled = false;
   scene.add(delineatorMesh);
 
-  // 13. Emergency Telephones
-  const emergGeo = new THREE.BoxGeometry(0.5, 1.45, 0.5);
-  emergGeo.translate(0, 0.725, 0);
+  // 13. Emergency Telephones (Plinth + cabinet + weather hood + SOS dome beacon)
+  const emergParts: THREE.BufferGeometry[] = [];
+  const ePlinth = new THREE.BoxGeometry(0.62, 0.18, 0.62);
+  ePlinth.translate(0, 0.09, 0);
+  emergParts.push(ePlinth.toNonIndexed());
+  const eCabinet = new THREE.BoxGeometry(0.5, 1.24, 0.5);
+  eCabinet.translate(0, 0.8, 0);
+  emergParts.push(eCabinet.toNonIndexed());
+  const eHood = new THREE.BoxGeometry(0.58, 0.12, 0.62);
+  eHood.rotateZ(-0.14);
+  eHood.translate(0, 1.46, 0);
+  emergParts.push(eHood.toNonIndexed());
+  const eBeacon = new THREE.CylinderGeometry(0.09, 0.11, 0.22, 12);
+  eBeacon.translate(0, 1.63, 0);
+  emergParts.push(eBeacon.toNonIndexed());
+  emergParts.forEach((g) => {
+    if (g.attributes.uv) g.deleteAttribute('uv');
+  });
+  const emergGeo = mergeGeometries(emergParts, false) ?? new THREE.BoxGeometry(0.5, 1.45, 0.5);
+  emergParts.forEach((g) => g.dispose());
   const emergMat = new THREE.MeshStandardMaterial({
     color: 0xf97316,
     emissive: 0xea580c,
@@ -1149,6 +1580,7 @@ if (uUltraTerrainFx > 0.5) {
     roughness: 0.45,
   });
   const emergencyBoxMesh = new THREE.InstancedMesh(emergGeo, emergMat, 12);
+  emergencyBoxMesh.userData.maxCount = 12;
   emergencyBoxMesh.frustumCulled = false;
   scene.add(emergencyBoxMesh);
 
@@ -1162,15 +1594,45 @@ if (uUltraTerrainFx > 0.5) {
     roughness: 0.4,
     metalness: 0.15,
   });
-  const soundBarrierMesh = new THREE.InstancedMesh(sbGeo, sbMat, TOTAL_SEGMENTS * 2);
+  const sbMax = TOTAL_SEGMENTS * 2;
+  const soundBarrierMesh = new THREE.InstancedMesh(sbGeo, sbMat, sbMax);
+  soundBarrierMesh.userData.maxCount = sbMax;
   soundBarrierMesh.frustumCulled = false;
   scene.add(soundBarrierMesh);
 
-  // 15. Concrete Viaduct Bridge Piers
-  const pierGeo = new THREE.BoxGeometry(2.4, 24, 3.2);
-  pierGeo.translate(0, -12, 0);
+  // 15. Concrete Viaduct Bridge Piers (NEXCO hammerhead T-cap pier with chamfered column & bearing pads)
+  const pierParts: THREE.BufferGeometry[] = [];
+  const pColumn = new THREE.CylinderGeometry(1.35, 1.65, 22.0, 8);
+  pColumn.rotateY(Math.PI / 8);
+  pColumn.translate(0, -13.2, 0);
+  pierParts.push(pColumn.toNonIndexed());
+  const pFooting = new THREE.BoxGeometry(4.4, 2.6, 4.8);
+  pFooting.translate(0, -24.5, 0);
+  pierParts.push(pFooting.toNonIndexed());
+  const pCapBeam = new THREE.BoxGeometry(17.8, 2.15, 3.3);
+  pCapBeam.translate(0, -1.65, 0);
+  pierParts.push(pCapBeam.toNonIndexed());
+  const pBracketL = new THREE.BoxGeometry(5.6, 1.35, 2.75);
+  pBracketL.rotateZ(0.28);
+  pBracketL.translate(-4.6, -2.55, 0);
+  pierParts.push(pBracketL.toNonIndexed());
+  const pBracketR = new THREE.BoxGeometry(5.6, 1.35, 2.75);
+  pBracketR.rotateZ(-0.28);
+  pBracketR.translate(4.6, -2.55, 0);
+  pierParts.push(pBracketR.toNonIndexed());
+  for (const bx of [-6.8, -1.8, 1.8, 6.8]) {
+    const pad = new THREE.BoxGeometry(1.1, 0.55, 1.4);
+    pad.translate(bx, -0.35, 0);
+    pierParts.push(pad.toNonIndexed());
+  }
+  pierParts.forEach((g) => {
+    if (g.attributes.uv) g.deleteAttribute('uv');
+  });
+  const pierGeo = mergeGeometries(pierParts, false) ?? new THREE.BoxGeometry(2.4, 24, 3.2);
+  pierParts.forEach((g) => g.dispose());
   const pierMat = new THREE.MeshStandardMaterial({ color: 0x7a828c, roughness: 0.9 });
   const viaductPierMesh = new THREE.InstancedMesh(pierGeo, pierMat, 24);
+  viaductPierMesh.userData.maxCount = 24;
   viaductPierMesh.frustumCulled = false;
   scene.add(viaductPierMesh);
 
@@ -1267,6 +1729,7 @@ if (uUltraTerrainFx > 0.5) {
     roughness: 0.44,
   });
   const pylonMesh = new THREE.InstancedMesh(pylonGeo, pylonMat, 14);
+  pylonMesh.userData.maxCount = 14;
   pylonMesh.frustumCulled = false;
   scene.add(pylonMesh);
 
@@ -1293,6 +1756,7 @@ if (uUltraTerrainFx > 0.5) {
     catsEyeMat,
     delMat,
     tunnelLightMat,
+    lampBulbMat,
     roadShaderUniforms,
     terrainShaderUniforms,
     tunnelPool,
@@ -1307,13 +1771,16 @@ if (uUltraTerrainFx > 0.5) {
     cityMansionMesh,
     cityTowerMesh,
     gantries,
-    lamps,
+    lampPoleMesh,
+    lampBulbMesh,
     treeTrunkMesh,
-    treeLowerCrownMesh,
-    treeMidCrownMesh,
-    treeUpperCrownMesh,
+    treeCrownMesh,
     broadleafTrunkMesh,
     broadleafCrownMesh,
+    nearTreeTrunkMesh,
+    nearTreeCrownMesh,
+    nearBroadleafTrunkMesh,
+    nearBroadleafCrownMesh,
     catsEyeMesh,
     glarePaddleMesh,
     delineatorMesh,
@@ -1342,12 +1809,17 @@ export function disposeWorldSceneryAssets(a: WorldSceneryAssets): void {
   a.terrainMaterial.dispose();
   a.treeTrunkMesh.geometry.dispose();
   (a.treeTrunkMesh.material as THREE.Material).dispose();
-  a.treeLowerCrownMesh.geometry.dispose();
-  a.treeMidCrownMesh.geometry.dispose();
-  a.treeUpperCrownMesh.geometry.dispose();
-  (a.treeLowerCrownMesh.material as THREE.Material).dispose();
+  a.treeCrownMesh.geometry.dispose();
+  (a.treeCrownMesh.material as THREE.Material).dispose();
   a.broadleafTrunkMesh.geometry.dispose();
   a.broadleafCrownMesh.geometry.dispose();
+  (a.broadleafCrownMesh.material as THREE.Material).dispose();
+  a.nearTreeCrownMesh.geometry.dispose();
+  a.nearBroadleafCrownMesh.geometry.dispose();
+  a.lampPoleMesh.geometry.dispose();
+  (a.lampPoleMesh.material as THREE.Material).dispose();
+  a.lampBulbMesh.geometry.dispose();
+  a.lampBulbMat.dispose();
   a.localPoleMesh.geometry.dispose();
   (a.localPoleMesh.material as THREE.Material).dispose();
   for (const hm of a.localBuildingMeshes) {

@@ -6,9 +6,9 @@ import {
   getSurfaceSlopeAt,
   roadCenterDX,
   roadCenterX,
-  sampleJctOverpassWorld,
 } from '../highwayWorld';
 import { PlayerCarRig } from '../models';
+import { getPlayerWorldPose } from './playerPhysics';
 import { CameraRuntimeState, PlayerRuntimeState } from './types';
 
 export function createCameraState(): CameraRuntimeState {
@@ -52,13 +52,16 @@ export function updateCameraRig(
       ? 58 + speedNorm * 11
       : cam.mode === CameraMode.Hood
         ? isBike
-          ? 68 + speedNorm * 16
+          ? 74 + speedNorm * 12
           : 64 + speedNorm * 12
         : isBike
           ? 74 + speedNorm * 14
           : 66 + speedNorm * 14) + fovAspectOffset;
-  camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 6, dt);
-  camera.updateProjectionMatrix();
+  const nextFov = THREE.MathUtils.damp(camera.fov, targetFov, 6, dt);
+  if (Math.abs(nextFov - camera.fov) > 0.015) {
+    camera.fov = nextFov;
+    camera.updateProjectionMatrix();
+  }
 
   let carX = 0;
   let roadY = 0;
@@ -73,25 +76,13 @@ export function updateCameraRig(
     carPitch = Math.atan(getSurfaceSlopeAt(attractS, 0));
     carX = roadX;
     carZ = -attractS;
-  } else if (player.jctState?.phase === 'viaduct') {
-    const pose = sampleJctOverpassWorld(
-      player.jctState.worldS,
-      player.jctState.t,
-      player.jctState.lateralOffset,
-    );
+  } else {
+    const pose = getPlayerWorldPose(player);
     carX = pose.x;
     roadY = pose.y;
     carZ = pose.z;
-    carYaw = pose.yaw + player.relYaw;
+    carYaw = pose.yaw;
     carPitch = pose.pitch;
-  } else {
-    const roadX = roadCenterX(player.s);
-    roadY = getSurfaceElevationAt(player.s, player.laneOffset);
-    const roadYaw = -Math.atan2(roadCenterDX(player.s), 1);
-    carYaw = roadYaw + player.relYaw;
-    carPitch = Math.atan(getSurfaceSlopeAt(player.s, player.laneOffset));
-    carX = roadX + player.laneOffset;
-    carZ = -player.s;
   }
 
   const fwdX = -Math.sin(carYaw);
@@ -114,7 +105,7 @@ export function updateCameraRig(
   if (isBike && !isAttract) {
     totalCamRoll +=
       cam.mode === CameraMode.Hood
-        ? player.roll * 0.56
+        ? player.roll * 0.48
         : cam.mode === CameraMode.Bumper
           ? player.roll * 0.58
           : player.roll * 0.16;
@@ -160,22 +151,22 @@ export function updateCameraRig(
   } else if (cam.mode === CameraMode.Hood) {
     if (isBike) {
       const tuckNorm = THREE.MathUtils.clamp((speedKmh - 110) / 190, 0, 1);
-      const baseEyeH = 1.22 - tuckNorm * 0.075;
-      const hoodFwd = 0.04 + tuckNorm * 0.14 + player.camImpactZ * 0.35;
+      const baseEyeH = 1.195 - tuckNorm * 0.055;
+      const hoodFwd = (isPortrait ? 0.14 : 0.22) + tuckNorm * 0.06 + player.camImpactZ * 0.35;
       const leanRoll = isAttract ? 0 : player.roll;
-      const leanSide = -Math.sin(leanRoll) * (baseEyeH + 0.04);
+      const leanSide = -Math.sin(leanRoll) * (baseEyeH + 0.03);
       const eyeY = Math.cos(leanRoll) * baseEyeH;
-      const apexLookSide = -leanRoll * 2.45;
-      const pitchHorizon = player.pitch * 11;
+      const apexLookSide = -leanRoll * 2.25;
+      const pitchHorizon = THREE.MathUtils.clamp(player.pitch * 8, -1.8, 1.8);
 
       cam.desiredCamPos.set(
-        carX + fwdX * hoodFwd + rightX * leanSide + microVib * 0.22,
-        roadY + eyeY + microVib * 0.22,
+        carX + fwdX * hoodFwd + rightX * leanSide + microVib * 0.2,
+        roadY + eyeY + microVib * 0.2,
         carZ + fwdZ * hoodFwd + rightZ * leanSide,
       );
       cam.desiredCamLook.set(
         carX + fwdX * 30 + rightX * (leanSide * 0.85 + apexLookSide),
-        roadY + eyeY * 0.72 + Math.sin(carPitch) * 30 + pitchHorizon,
+        roadY + eyeY - 3.35 + Math.sin(carPitch) * 30 + pitchHorizon,
         carZ + fwdZ * 30 + rightZ * (leanSide * 0.85 + apexLookSide),
       );
     } else {

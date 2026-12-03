@@ -19,6 +19,7 @@ import { HighwayAudioEngine } from '../audio';
 import {
   getFacilityProfileAt,
   getIcLocalEndS,
+  getIcLocalSignalInfo,
   getIcLocalStartS,
   getJctBranchEndS,
   getJctBranchStartS,
@@ -101,6 +102,79 @@ export function createPlayerState(): PlayerRuntimeState {
   };
 }
 
+export interface PlayerWorldPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+const _playerPoseScratch: PlayerWorldPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
+
+/**
+ * Returns the current world transform of the player vehicle (zero-GC scratch object).
+ * Handles mainline/JCT highway, JCT elevated viaduct, SA/PA plaza, and IC cross-streets.
+ */
+export function getPlayerWorldPose(player: PlayerRuntimeState): PlayerWorldPose {
+  if (player.jctState?.phase === 'viaduct') {
+    const pose = sampleJctOverpassWorld(
+      player.jctState.worldS,
+      player.jctState.t,
+      player.jctState.lateralOffset,
+    );
+    _playerPoseScratch.x = pose.x;
+    _playerPoseScratch.y = pose.y;
+    _playerPoseScratch.z = pose.z;
+    _playerPoseScratch.yaw = pose.yaw + player.relYaw;
+    _playerPoseScratch.pitch = pose.pitch;
+    return _playerPoseScratch;
+  }
+
+  const icState = player.icLocalState;
+  if (icState && icState.crossDir !== 0 && icState.turnedSigS !== null) {
+    const sigS = icState.turnedSigS;
+    const baseX = roadCenterX(sigS);
+    const baseY = roadElevationY(sigS);
+    const baseZ = -sigS;
+    const roadYaw = -Math.atan2(roadCenterDX(sigS), 1);
+    const roadPitch = Math.atan(roadElevationDY(sigS));
+    const cosY = Math.cos(roadYaw);
+    const sinY = Math.sin(roadYaw);
+    const lx = icState.crossOffsetM;
+    const lz = sigS - player.s;
+    const armDeckBlend = THREE.MathUtils.clamp((Math.abs(lx) - 5.2) / 2.8, 0, 1);
+
+    _playerPoseScratch.x = baseX + lx * cosY + lz * sinY;
+    _playerPoseScratch.y = baseY + armDeckBlend * 0.008 - lz * Math.sin(roadPitch);
+    _playerPoseScratch.z = baseZ - lx * sinY + lz * cosY;
+    _playerPoseScratch.yaw = roadYaw + player.relYaw;
+    _playerPoseScratch.pitch = roadPitch * Math.cos(icState.heading);
+    return _playerPoseScratch;
+  }
+
+  const roadX = roadCenterX(player.s);
+  const roadY = getSurfaceElevationAt(player.s, player.laneOffset);
+  const dx = roadCenterDX(player.s);
+  const lenXZ = Math.hypot(dx, 1);
+  const rightX = 1 / lenXZ;
+  const rightZ = dx / lenXZ;
+  const roadYaw = -Math.atan2(dx, 1);
+  const slopePitch = Math.atan(getSurfaceSlopeAt(player.s, player.laneOffset));
+  const roadPitch = player.inFreePlaza
+    ? slopePitch * Math.cos(player.plazaHeading)
+    : icState && Math.abs(icState.heading) > 0.01
+      ? slopePitch * Math.cos(icState.heading)
+      : slopePitch;
+
+  _playerPoseScratch.x = roadX + rightX * player.laneOffset;
+  _playerPoseScratch.y = roadY;
+  _playerPoseScratch.z = -player.s + rightZ * player.laneOffset;
+  _playerPoseScratch.yaw = roadYaw + player.relYaw;
+  _playerPoseScratch.pitch = roadPitch;
+  return _playerPoseScratch;
+}
+
 export function syncPlayerCarTransform(
   player: PlayerRuntimeState,
   playerCar: PlayerCarRig,
@@ -108,33 +182,24 @@ export function syncPlayerCarTransform(
   steerInput: number,
 ): void {
   const spec = VEHICLE_SPECS[player.vehicleType];
-  if (player.jctState?.phase === 'viaduct') {
-    const pose = sampleJctOverpassWorld(
-      player.jctState.worldS,
-      player.jctState.t,
-      player.jctState.lateralOffset,
-    );
-    playerCar.root.position.set(pose.x, pose.y, pose.z);
-    playerCar.root.rotation.set(pose.pitch, pose.yaw + player.relYaw, 0);
-  } else {
-    const roadX = roadCenterX(player.s);
-    const roadY = getSurfaceElevationAt(player.s, player.laneOffset);
-    const roadYaw = -Math.atan2(roadCenterDX(player.s), 1);
-    const roadPitch = player.inFreePlaza
-      ? Math.atan(getSurfaceSlopeAt(player.s, player.laneOffset)) * Math.cos(player.plazaHeading)
-      : Math.atan(getSurfaceSlopeAt(player.s, player.laneOffset));
-
-    playerCar.root.position.set(roadX + player.laneOffset, roadY, -player.s);
-    playerCar.root.rotation.set(roadPitch, roadYaw + player.relYaw, 0);
-  }
+  const pose = getPlayerWorldPose(player);
+  playerCar.root.position.set(pose.x, pose.y, pose.z);
+  playerCar.root.rotation.set(pose.pitch, pose.yaw, 0);
   playerCar.bodyPivot.rotation.set(player.pitch, 0, player.roll);
+
+  const inTightSteerMode =
+    player.inFreePlaza ||
+    Boolean(
+      player.icLocalState &&
+        (player.icLocalState.crossDir !== 0 || Math.abs(player.icLocalState.heading) > 0.04),
+    );
 
   player.wheelSpinAngle -= (player.speedMs / spec.WHEEL_RADIUS_M) * dt;
   for (const w of playerCar.wheels) {
     w.rotation.x = player.wheelSpinAngle;
   }
   for (const pivot of playerCar.frontSteerPivots) {
-    pivot.rotation.y = -steerInput * (player.inFreePlaza ? 0.52 : 0.24);
+    pivot.rotation.y = -steerInput * (inTightSteerMode ? 0.52 : 0.24);
   }
   if (playerCar.throttleGripPivot) {
     playerCar.throttleGripPivot.rotation.x = -player.smoothThrottle * 0.95;
@@ -212,11 +277,21 @@ export function handleBarrierCollisionSystem(
     contactX = pose.x;
     contactY = pose.y + 0.35;
     contactZ = pose.z;
+  } else if (player.icLocalState && player.icLocalState.crossDir !== 0) {
+    const pose = getPlayerWorldPose(player);
+    const cosY = Math.cos(pose.yaw);
+    const sinY = Math.sin(pose.yaw);
+    contactX = pose.x + cosY * side * spec.HALF_WIDTH_M;
+    contactY = pose.y + 0.35;
+    contactZ = pose.z - sinY * side * spec.HALF_WIDTH_M;
   } else {
     const roadX = roadCenterX(player.s);
-    contactX = roadX + player.laneOffset + side * spec.HALF_WIDTH_M;
+    const dx = roadCenterDX(player.s);
+    const lenXZ = Math.hypot(dx, 1);
+    const latOff = player.laneOffset + side * spec.HALF_WIDTH_M;
+    contactX = roadX + (1 / lenXZ) * latOff;
     contactY = getSurfaceElevationAt(player.s, player.laneOffset) + 0.35;
-    contactZ = -player.s;
+    contactZ = -player.s + (dx / lenXZ) * latOff;
   }
 
   if (intoWallVel > 1.25) {
@@ -438,13 +513,7 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     player.gear = -1;
     const MAX_REV_MS = (player.vehicleType === 'bike' ? 18 : 40) / 3.6;
     const absRevMs = Math.abs(Math.min(0, player.speedMs));
-    const slopePitch = inViaduct
-      ? sampleJctOverpassWorld(
-          player.jctState!.worldS,
-          player.jctState!.t,
-          player.jctState!.lateralOffset,
-        ).pitch
-      : Math.atan(getSurfaceSlopeAt(player.s, player.laneOffset));
+    const slopePitch = getPlayerWorldPose(player).pitch;
     const slopeGravity = spec.MASS_KG * 9.81 * Math.sin(slopePitch);
     const rollingDrag = spec.MASS_KG * 9.81 * spec.ROLLING_RESISTANCE;
 
@@ -559,13 +628,7 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     const dragFactor = slipstream ? 0.78 : 1.0;
     const aeroDrag = 0.5 * spec.AIR_DENSITY * spec.DRAG_COEFF_AREA * speedMs * speedMs * dragFactor;
     const rollingDrag = spec.MASS_KG * 9.81 * spec.ROLLING_RESISTANCE;
-    const slopePitch = inViaduct
-      ? sampleJctOverpassWorld(
-          player.jctState!.worldS,
-          player.jctState!.t,
-          player.jctState!.lateralOffset,
-        ).pitch
-      : Math.atan(getSurfaceSlopeAt(player.s, player.laneOffset));
+    const slopePitch = getPlayerWorldPose(player).pitch;
     const slopeGravity = spec.MASS_KG * 9.81 * Math.sin(slopePitch);
 
     const downforce = spec.DOWNFORCE_COEFF * speedMs * speedMs;
@@ -702,19 +765,14 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       const m = player.jctState.milestone;
       const overT = player.jctState.t - 1.0;
       const centerPose = sampleJctOverpassWorld(player.jctState.worldS, 1.0, 0);
-      const exitPose = sampleJctOverpassWorld(
-        player.jctState.worldS,
-        1.0,
-        player.jctState.lateralOffset,
-      );
       player.jctState.phase = 'highway';
       world.setJctBranch(m, centerPose);
 
       const fwdXZLen = Math.hypot(centerPose.fwdX, centerPose.fwdZ) || 1;
       const forwardProgressM = overT * jctLen * (-centerPose.fwdZ / fwdXZLen);
-      player.s = -exitPose.z + forwardProgressM;
+      player.s = -centerPose.z + forwardProgressM;
       player.laneOffset = THREE.MathUtils.clamp(
-        exitPose.x - roadCenterX(player.s),
+        player.jctState.lateralOffset,
         -8.375 + spec.HALF_WIDTH_M + 0.35,
         7.325 - spec.HALF_WIDTH_M - 0.35,
       );
@@ -736,7 +794,8 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     if (player.plazaHeading > Math.PI) player.plazaHeading -= Math.PI * 2;
     if (player.plazaHeading < -Math.PI) player.plazaHeading += Math.PI * 2;
 
-    const dS = Math.cos(player.plazaHeading) * player.speedMs * dt;
+    const roadLenFactor = Math.hypot(roadCenterDX(player.s), 1);
+    const dS = (Math.cos(player.plazaHeading) * player.speedMs * dt) / roadLenFactor;
     const dLane = -Math.sin(player.plazaHeading) * player.speedMs * dt;
     player.s += dS;
     player.laneOffset += dLane;
@@ -787,6 +846,216 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       player.relYaw = THREE.MathUtils.clamp(player.plazaHeading, -0.55, 0.55);
       player.plazaHeading = 0;
     }
+  } else if (inLocalRoad && player.icLocalState) {
+    const icState = player.icLocalState;
+    const minLocalS = getIcLocalStartS() + 0.5;
+    const steerAngleRad = -shapedSteer * (isBike ? 0.56 : 0.64);
+    const effectiveWheelbase = isBike ? Math.max(2.05, spec.WHEELBASE_M) : spec.WHEELBASE_M;
+
+    const triggerIcClear = (isCrossStreetClear: boolean) => {
+      if (Math.abs(icState.worldS - player.icClearTriggeredForS) <= 300) return;
+      player.icClearTriggeredForS = icState.worldS;
+      const m = icState.milestone;
+      player.score += 1500;
+      audio.playChime('nearMiss');
+      onStopRunning();
+      onIcExitClear?.({
+        kind: 'ic',
+        icName: m.nameJa,
+        branchName: isCrossStreetClear ? `${m.branchNameJa}（交差道路クリア）` : m.branchNameJa,
+        distanceKm: player.distanceM / 1000,
+        maxSpeedKmh: player.maxSpeedKmh,
+        overtakeCount: player.overtakeCount,
+        nearMissCount: player.nearMissCount,
+        score: player.score,
+        icLocalCompleted: true,
+      });
+    };
+
+    if (icState.crossDir !== 0 && icState.turnedSigS !== null) {
+      const sigS = icState.turnedSigS;
+      const yawRate = steerAngleRad * (player.speedMs / effectiveWheelbase) * 1.16;
+      icState.heading += yawRate * dt;
+      if (icState.heading > Math.PI) icState.heading -= Math.PI * 2;
+      if (icState.heading < -Math.PI) icState.heading += Math.PI * 2;
+
+      const dS = Math.cos(icState.heading) * player.speedMs * dt;
+      const dCross = -Math.sin(icState.heading) * player.speedMs * dt;
+      player.s += dS;
+      icState.crossOffsetM += dCross;
+      player.laneOffset = icState.crossOffsetM;
+      player.latVel = 0;
+
+      const absCross = Math.abs(icState.crossOffsetM);
+      const entryBlend = THREE.MathUtils.clamp((absCross - 5.4) / 3.0, 0, 1);
+      const halfCrossCorridor = THREE.MathUtils.lerp(7.35, 5.25, entryBlend) - spec.HALF_WIDTH_M;
+      const crossHeadingTarget = -icState.crossDir * (Math.PI * 0.5);
+
+      if (player.s < sigS - halfCrossCorridor) {
+        player.s = sigS - halfCrossCorridor;
+        if (absSpeedMs > 2.2) {
+          handleBarrierCollisionSystem(
+            player,
+            input,
+            world,
+            audio,
+            icState.crossDir < 0 ? 1 : -1,
+            dt,
+            true,
+          );
+          icState.heading = THREE.MathUtils.damp(icState.heading, crossHeadingTarget, 3.2, dt);
+        }
+      } else if (player.s > sigS + halfCrossCorridor) {
+        player.s = sigS + halfCrossCorridor;
+        if (absSpeedMs > 2.2) {
+          handleBarrierCollisionSystem(
+            player,
+            input,
+            world,
+            audio,
+            icState.crossDir < 0 ? -1 : 1,
+            dt,
+            true,
+          );
+          icState.heading = THREE.MathUtils.damp(icState.heading, crossHeadingTarget, 3.2, dt);
+        }
+      }
+
+      if (icState.crossOffsetM >= -5.2 && icState.crossOffsetM <= 4.7) {
+        const cosH = Math.cos(icState.heading);
+        if (Math.abs(cosH) > 0.72) {
+          const roadYaw = -Math.atan2(roadCenterDX(sigS), 1);
+          const cosY = Math.cos(roadYaw);
+          const sinY = Math.sin(roadYaw);
+          const lx = icState.crossOffsetM;
+          const lz = sigS - player.s;
+          const wx = roadCenterX(sigS) + lx * cosY + lz * sinY;
+          const wz = -sigS - lx * sinY + lz * cosY;
+          player.s = Math.max(minLocalS, -wz);
+          player.laneOffset = THREE.MathUtils.clamp(wx - roadCenterX(player.s), -5.3, 4.8);
+          icState.crossDir = 0;
+          icState.turnedSigS = null;
+          icState.crossOffsetM = 0;
+        }
+      } else if (icState.crossOffsetM < -5.8) {
+        icState.crossDir = -1;
+      } else if (icState.crossOffsetM > 5.3) {
+        icState.crossDir = 1;
+      }
+
+      if (absCross >= 196) {
+        icState.crossOffsetM = Math.sign(icState.crossOffsetM) * 196;
+        player.laneOffset = icState.crossOffsetM;
+        player.speedMs = 0;
+        triggerIcClear(true);
+      }
+    } else {
+      const sigInfo = getIcLocalSignalInfo(player.s);
+      if (sigInfo && sigInfo.ds < -10 && sigInfo.ds > -36 && icState.lastPromptSigS !== sigInfo.sigS) {
+        icState.lastPromptSigS = sigInfo.sigS;
+        if (sigInfo.dist >= IC_LOCAL_LENGTH_M) {
+          pushSafetyBanner({
+            title: `【終点信号交差点（${sigInfo.dist}m地点）】左折・右折・直進が可能`,
+            body: 'そのまま直進でゴール、または左右へ曲がって交差道路へ進むこともできます！',
+            tone: 'info',
+          });
+        } else {
+          pushSafetyBanner({
+            title: `【信号交差点（${sigInfo.dist}m地点）】左折・右折OK！`,
+            body: '交差点内で左右にハンドルを切ると交差道路へ曲がれます（直進で次の信号へ）。',
+            tone: 'info',
+          });
+        }
+      }
+
+      const inTurnBox = Boolean(sigInfo && Math.abs(sigInfo.ds) <= 8.8);
+      if (inTurnBox && sigInfo) {
+        const yawRate = steerAngleRad * (player.speedMs / effectiveWheelbase) * 1.18;
+        icState.heading += yawRate * dt;
+        if (icState.heading > Math.PI) icState.heading -= Math.PI * 2;
+        if (icState.heading < -Math.PI) icState.heading += Math.PI * 2;
+        if (Math.abs(shapedSteer) < 0.04 && Math.abs(icState.heading) < 0.28) {
+          icState.heading = THREE.MathUtils.damp(icState.heading, 0, 6.5, dt);
+        }
+
+        player.s = Math.max(minLocalS, player.s + Math.cos(icState.heading) * player.speedMs * dt);
+        player.laneOffset += -Math.sin(icState.heading) * player.speedMs * dt;
+        player.latVel = 0;
+
+        const dsNow = player.s - sigInfo.sigS;
+        const canEnterCrossArm = Math.abs(dsNow) <= 6.8;
+        const latchCross = (dir: -1 | 1) => {
+          const sigS = sigInfo.sigS;
+          const roadYaw = -Math.atan2(roadCenterDX(sigS), 1);
+          const cosY = Math.cos(roadYaw);
+          const sinY = Math.sin(roadYaw);
+          const dxW = roadCenterX(player.s) + player.laneOffset - roadCenterX(sigS);
+          const dzW = -player.s - -sigS;
+          const lx = cosY * dxW - sinY * dzW;
+          const lz = sinY * dxW + cosY * dzW;
+          icState.crossDir = dir;
+          icState.turnedSigS = sigS;
+          icState.crossOffsetM = lx;
+          player.s = sigS - lz;
+          player.laneOffset = lx;
+          pushSafetyBanner({
+            title: `【信号交差点 ${dir < 0 ? '左折' : '右折'}進入】`,
+            body: `${icState.milestone.branchNameJa} の交差道路を走行中！突き当たりで一般道クリアとなります。`,
+            tone: 'info',
+          });
+        };
+
+        if (canEnterCrossArm && player.laneOffset < -5.8) {
+          latchCross(-1);
+        } else if (canEnterCrossArm && player.laneOffset > 5.3) {
+          latchCross(1);
+        } else if (!canEnterCrossArm) {
+          const leftBound = -5.45 + spec.HALF_WIDTH_M;
+          const rightBound = 4.95 - spec.HALF_WIDTH_M;
+          if (player.laneOffset < leftBound) {
+            player.laneOffset = leftBound;
+            handleBarrierCollisionSystem(player, input, world, audio, -1, dt, true);
+          } else if (player.laneOffset > rightBound) {
+            player.laneOffset = rightBound;
+            handleBarrierCollisionSystem(player, input, world, audio, 1, dt, true);
+          }
+        }
+      } else {
+        icState.heading = THREE.MathUtils.damp(icState.heading, 0, 9.5, dt);
+        const maxLatSpeed =
+          (isBike ? 9.5 : 6.8) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * combinedGrip;
+        const gustLatVel = absSpeedMs > 4 ? crosswindForce * 0.35 : 0;
+        const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed + gustLatVel;
+        const latGripLambda =
+          absSpeedMs < 0.25
+            ? isBike
+              ? 20
+              : 18
+            : isBike
+              ? (Math.abs(desiredLatVel) < 0.2 ? 12 : 8) * roadFriction
+              : 5.5 * roadFriction * combinedGrip;
+        player.latVel = THREE.MathUtils.damp(player.latVel, desiredLatVel, latGripLambda, dt);
+        if (absSpeedMs < 0.08 && Math.abs(player.latVel) < 0.05) {
+          player.latVel = 0;
+        }
+        player.s = Math.max(minLocalS, player.s + player.speedMs * dt);
+        player.laneOffset += player.latVel * dt;
+
+        const leftBound = -5.45 + spec.HALF_WIDTH_M;
+        const rightBound = 4.95 - spec.HALF_WIDTH_M;
+        if (player.laneOffset < leftBound) {
+          player.laneOffset = leftBound;
+          handleBarrierCollisionSystem(player, input, world, audio, -1, dt, true);
+        } else if (player.laneOffset > rightBound) {
+          player.laneOffset = rightBound;
+          handleBarrierCollisionSystem(player, input, world, audio, 1, dt, true);
+        }
+      }
+
+      if (icState.crossDir === 0 && player.s >= getIcLocalEndS() + 12) {
+        triggerIcClear(false);
+      }
+    }
   } else {
     const highSpeedStab = isBike
       ? THREE.MathUtils.lerp(1.0, 0.76, THREE.MathUtils.clamp((curAbsKmh - 100) / 200, 0, 1))
@@ -820,48 +1089,12 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       player.latVel = 0;
     }
 
-    const minBranchS = inJctHighway
-      ? getJctBranchStartS() + 0.5
-      : inLocalRoad
-        ? getIcLocalStartS() + 0.5
-        : 5;
-    player.s = Math.max(minBranchS, player.s + player.speedMs * dt);
+    const minBranchS = inJctHighway ? getJctBranchStartS() + 0.5 : 5;
+    const roadLenFactor = Math.hypot(roadCenterDX(player.s), 1);
+    player.s = Math.max(minBranchS, player.s + (player.speedMs * dt) / roadLenFactor);
     player.laneOffset += player.latVel * dt;
 
-    if (inLocalRoad && player.icLocalState) {
-      const leftBound = -5.45 + spec.HALF_WIDTH_M;
-      const rightBound = 4.95 - spec.HALF_WIDTH_M;
-
-      if (player.laneOffset < leftBound) {
-        player.laneOffset = leftBound;
-        handleBarrierCollisionSystem(player, input, world, audio, -1, dt, true);
-      } else if (player.laneOffset > rightBound) {
-        player.laneOffset = rightBound;
-        handleBarrierCollisionSystem(player, input, world, audio, 1, dt, true);
-      }
-
-      if (
-        player.s >= getIcLocalEndS() &&
-        Math.abs(player.icLocalState.worldS - player.icClearTriggeredForS) > 300
-      ) {
-        player.icClearTriggeredForS = player.icLocalState.worldS;
-        const m = player.icLocalState.milestone;
-        player.score += 1500;
-        audio.playChime('nearMiss');
-        onStopRunning();
-        onIcExitClear?.({
-          kind: 'ic',
-          icName: m.nameJa,
-          branchName: m.branchNameJa,
-          distanceKm: player.distanceM / 1000,
-          maxSpeedKmh: player.maxSpeedKmh,
-          overtakeCount: player.overtakeCount,
-          nearMissCount: player.nearMissCount,
-          score: player.score,
-          icLocalCompleted: true,
-        });
-      }
-    } else if (inJctHighway && player.jctState) {
+    if (inJctHighway && player.jctState) {
       const leftBound = -8.375 + spec.HALF_WIDTH_M + 0.35;
       const rightBound = 7.325 - spec.HALF_WIDTH_M - 0.35;
 
@@ -1011,13 +1244,22 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
           fwdY: dy / tLen,
           fwdZ: -1 / tLen,
         });
-        player.icLocalState = { milestone: activeIc, worldS: icWorldS, startS: player.s };
+        player.icLocalState = {
+          milestone: activeIc,
+          worldS: icWorldS,
+          startS: player.s,
+          heading: 0,
+          turnedSigS: null,
+          crossOffsetM: 0,
+          crossDir: 0,
+          lastPromptSigS: -1,
+        };
         player.laneOffset = THREE.MathUtils.clamp(player.laneOffset + 65.0, -5.2, 4.1);
         player.inFreePlaza = false;
         onResetTraffic(player.s, 65);
         pushSafetyBanner({
           title: `【${activeIc.branchNameJa} 一般道へ合流】`,
-          body: `ここから ${(IC_LOCAL_LENGTH_M / 1000).toFixed(1)}km の一般道（片側1車線・対向車・信号交差点）を走行できます！`,
+          body: `ここから ${(IC_LOCAL_LENGTH_M / 1000).toFixed(1)}km の一般道（片側1車線・対向車・右左折できる信号交差点）を走行できます！`,
           tone: 'info',
         });
       }
@@ -1081,8 +1323,15 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
   player.impactRollVel = THREE.MathUtils.damp(player.impactRollVel, 0, 7.0, dt);
   player.impactYawKick = THREE.MathUtils.damp(player.impactYawKick, 0, 8.5, dt);
 
+  const icTurning = Boolean(
+    player.icLocalState &&
+      (player.icLocalState.crossDir !== 0 || Math.abs(player.icLocalState.heading) > 0.015),
+  );
+
   if (player.inFreePlaza) {
     player.relYaw = player.plazaHeading;
+  } else if (icTurning && player.icLocalState) {
+    player.relYaw = player.icLocalState.heading + player.impactYawKick;
   } else {
     const yawReverseSign = player.speedMs >= -0.05 ? 1 : -1;
     const targetRelYaw =
@@ -1096,7 +1345,7 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
   const targetPitch = (accelLong / 9.81) * (isBike ? 0.036 : 0.022) + player.impactPitchVel * 0.024;
   const targetRoll =
     (isBike
-      ? -(player.inFreePlaza
+      ? -(player.inFreePlaza || icTurning
           ? THREE.MathUtils.clamp(shapedSteer * (player.speedMs / 6), -1, 1)
           : THREE.MathUtils.clamp(
               shapedSteer * steerRollAuthority * 0.68 + (player.latVel / 7.2) * 0.32,

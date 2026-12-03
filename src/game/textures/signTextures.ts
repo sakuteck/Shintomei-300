@@ -508,78 +508,84 @@ export function updateBikeDashCanvas(
 
   // 2. Sweeping MotoGP Curved Arc + Bar Tachometer (0 -> 14.5k RPM)
   const segCount = 30;
-  const segStartX = 34;
-  const segEndX = 562;
+  const segStartX = 28;
+  const segEndX = 566;
   const segPitch = (segEndX - segStartX) / segCount;
   for (let i = 0; i < segCount; i++) {
     const t = i / (segCount - 1);
     const active = t <= rpmNorm;
-    const bend = t < 0.34 ? Math.pow((0.34 - t) / 0.34, 1.55) * 34 : 0;
+    const bend = t < 0.34 ? Math.pow((0.34 - t) / 0.34, 1.55) * 32 : 0;
     const sx = segStartX + i * segPitch;
-    const sy = 56 + bend;
-    const sh = 34 - bend * 0.25;
+    const sy = 48 + bend;
+    const sh = 46 - bend * 0.22;
     const isRedline = t >= 0.83;
     const isWarn = t >= 0.68 && t < 0.83;
 
     if (active) {
-      ctx.fillStyle = isRedline ? '#ef4444' : isWarn ? '#f59e0b' : '#38bdf8';
+      ctx.fillStyle = isRedline ? '#ff3b3b' : isWarn ? '#fbbf24' : '#38bdf8';
     } else {
-      ctx.fillStyle = isRedline ? 'rgba(127, 29, 29, 0.42)' : '#141e33';
+      ctx.fillStyle = isRedline ? 'rgba(153, 27, 27, 0.5)' : '#18243c';
     }
-    ctx.fillRect(sx, sy, segPitch - 4, sh);
+    ctx.fillRect(sx, sy, segPitch - 3.5, sh);
 
     if (active && Math.abs(t - rpmNorm) < 1 / segCount) {
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(sx - 1, sy - 4, segPitch - 2, sh + 8);
+      ctx.fillRect(sx - 1.5, sy - 5, segPitch - 1, sh + 10);
     }
   }
 
-  // Tachometer x1000 scale labels
-  ctx.font = '700 16px "Chakra Petch", "JetBrains Mono", monospace';
+  // Tachometer x1000 scale labels + bold numeric RPM readout
+  ctx.font = '800 20px "Chakra Petch", "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   for (let k = 2; k <= 14; k += 2) {
     const tk = k / 14.5;
     const lx = segStartX + tk * (segEndX - segStartX);
-    const bend = tk < 0.34 ? Math.pow((0.34 - tk) / 0.34, 1.55) * 34 : 0;
-    ctx.fillStyle = k >= 12 ? '#f87171' : '#94a3b8';
-    ctx.fillText(String(k), lx, 96 + bend * 0.72);
+    const bend = tk < 0.34 ? Math.pow((0.34 - tk) / 0.34, 1.55) * 32 : 0;
+    ctx.fillStyle = k >= 12 ? '#fca5a5' : '#cbd5e1';
+    ctx.fillText(String(k), lx, 98 + bend * 0.72);
   }
-  ctx.fillStyle = '#64748b';
-  ctx.font = '700 13px "JetBrains Mono", sans-serif';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '800 15px "JetBrains Mono", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('x1000 RPM', 34, 128);
+  ctx.fillText('x1000 RPM', 28, 134);
 
-  // 3. Hero Digital Speedometer Readout
+  // 3. Hero Digital Speedometer Readout + High-Contrast Numeric RPM Badge
   const speedText = String(Math.round(Math.abs(params.speedKmh)));
   ctx.save();
-  ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '900 138px "Chakra Petch", "JetBrains Mono", monospace';
+  ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+  ctx.shadowBlur = 20;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 148px "Chakra Petch", "JetBrains Mono", monospace';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillText(speedText, 304, 224);
   ctx.restore();
 
   ctx.fillStyle = '#38bdf8';
-  ctx.font = '800 28px "Chakra Petch", sans-serif';
+  ctx.font = '800 30px "Chakra Petch", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('km/h', 316, 250);
+  ctx.fillText('km/h', 314, 242);
 
-  ctx.fillStyle = '#64748b';
-  ctx.font = '700 15px "JetBrains Mono", monospace';
-  ctx.fillText(`${Math.round(rpmClamped).toLocaleString()} rpm`, 316, 276);
+  // High-contrast numeric RPM pill readout
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.fillRect(312, 254, 178, 34);
+  ctx.strokeStyle = rpmNorm >= 0.83 ? '#ef4444' : 'rgba(56, 189, 248, 0.65)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(312, 254, 178, 34);
+  ctx.fillStyle = rpmNorm >= 0.83 ? '#fca5a5' : '#f8fafc';
+  ctx.font = '800 21px "JetBrains Mono", monospace';
+  ctx.fillText(`${Math.round(rpmClamped).toLocaleString()} RPM`, 320, 278);
 
   // 4. Live Artificial Horizon / Lean Bank Angle Gauge
-  const bankCx = 420;
-  const bankCy = 182;
+  const bankCx = 412;
+  const bankCy = 180;
   const bankR = 46;
   ctx.save();
   ctx.beginPath();
   ctx.arc(bankCx, bankCy, bankR, Math.PI * 1.12, Math.PI * 1.88);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
   ctx.lineWidth = 6;
   ctx.stroke();
 
@@ -614,22 +620,22 @@ export function updateBikeDashCanvas(
 
   const absLean = Math.round(Math.abs(params.leanDeg));
   const leanArrow = params.leanDeg > 1 ? '▶' : params.leanDeg < -1 ? '◀' : '•';
-  ctx.fillStyle = absLean >= 20 ? '#fbbf24' : '#cbd5e1';
-  ctx.font = '700 17px "JetBrains Mono", monospace';
+  ctx.fillStyle = absLean >= 20 ? '#fbbf24' : '#e2e8f0';
+  ctx.font = '800 18px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${leanArrow} ${absLean}°`, bankCx, 208);
+  ctx.fillText(`${leanArrow} ${absLean}°`, bankCx, 204);
 
   // 5. Twin Vertical Telemetry Bars (Throttle / Brake)
   const thrAmt = Math.max(0, Math.min(1, params.throttle ?? 0));
   const brkAmt = Math.max(0, Math.min(1, params.brake ?? 0));
-  const meterH = 158;
-  const meterY = 128;
+  const meterH = 154;
+  const meterY = 132;
 
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(508, meterY, 24, meterH);
   ctx.fillRect(542, meterY, 24, meterH);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(508, meterY, 24, meterH);
   ctx.strokeRect(542, meterY, 24, meterH);
@@ -650,25 +656,25 @@ export function updateBikeDashCanvas(
     ctx.fillStyle = bGrad;
     ctx.fillRect(544, meterY + meterH - bh, 20, bh);
   }
-  ctx.fillStyle = '#94a3b8';
+  ctx.fillStyle = '#cbd5e1';
   ctx.font = '800 14px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.fillText('THR', 520, meterY - 12);
   ctx.fillText('BRK', 554, meterY - 12);
 
   // 6. Right Gear Indicator Module
-  const gx = 592;
-  const gy = 54;
-  const gw = 148;
-  const gh = 232;
+  const gx = 590;
+  const gy = 48;
+  const gw = 152;
+  const gh = 240;
   ctx.fillStyle = '#0b1426';
   ctx.fillRect(gx, gy, gw, gh);
-  const gearBorderColor = params.gear === -1 ? '#f59e0b' : params.gear === 0 ? '#10b981' : '#22d3ee';
+  const gearBorderColor = params.gear === -1 ? '#f59e0b' : params.gear === 0 ? '#10b981' : '#38bdf8';
   ctx.strokeStyle = gearBorderColor;
   ctx.lineWidth = 4;
   ctx.strokeRect(gx, gy, gw, gh);
 
-  ctx.fillStyle = '#94a3b8';
+  ctx.fillStyle = '#cbd5e1';
   ctx.font = '800 20px "Chakra Petch", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('GEAR', gx + gw * 0.5, gy + 28);
@@ -676,15 +682,15 @@ export function updateBikeDashCanvas(
   const gearChar = params.gear === -1 ? 'R' : params.gear === 0 ? 'N' : String(params.gear);
   ctx.save();
   ctx.shadowColor = gearBorderColor;
-  ctx.shadowBlur = 14;
-  ctx.fillStyle = params.gear === -1 ? '#fbbf24' : params.gear === 0 ? '#34d399' : '#38bdf8';
-  ctx.font = '900 132px "Chakra Petch", "JetBrains Mono", monospace';
-  ctx.fillText(gearChar, gx + gw * 0.5, gy + 132);
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = params.gear === -1 ? '#fbbf24' : params.gear === 0 ? '#34d399' : '#7dd3fc';
+  ctx.font = '900 142px "Chakra Petch", "JetBrains Mono", monospace';
+  ctx.fillText(gearChar, gx + gw * 0.5, gy + 136);
   ctx.restore();
 
   ctx.fillStyle = '#e2e8f0';
   ctx.font = '700 15px "JetBrains Mono", monospace';
-  ctx.fillText('QS+ ACTIVE', gx + gw * 0.5, gy + gh - 22);
+  ctx.fillText('QS+ ACTIVE', gx + gw * 0.5, gy + gh - 20);
 
   // 7. Bottom Telemetry Strip & Weather Alert Pill
   ctx.fillStyle = '#091122';

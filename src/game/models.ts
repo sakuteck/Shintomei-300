@@ -25,4 +25,5 @@ export {
   createIcExitComplex,
   createGantryStructure,
   createStreetLamp,
+  createStreetLampGeos,
 } from './models/highwayProps';

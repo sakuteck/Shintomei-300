@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   EXPRESSWAY,
   FacilityStyleId,
-  IC_LOCAL_LENGTH_M,
+  IC_LOCAL_SIG_DISTANCES,
   ROUTE_TOTAL_LENGTH_M,
   SHIN_TOMEI_ROUTE,
 } from '../constants';
@@ -15,6 +15,7 @@ import {
   getJctBranchEndS,
   getMilestoneNear,
   getUrbanDensityAt,
+  isIcLocalCurbGap,
   isSoundBarrierAt,
   isTunnelAt,
   mainRoadCenterDX,
@@ -30,12 +31,34 @@ import { WorldSceneryAssets } from './sceneryBuilders';
 import {
   ROW_COUNT,
   TOTAL_SEGMENTS,
+  TerrainCrossProfile,
   computeTerrainCrossProfile,
   sampleProfileYAndSlope,
 } from './terrainProfile';
 
 const _dummy = new THREE.Object3D();
 const _facilityPoolIdx = new Map<FacilityStyleId, number>();
+const _cityTint = new THREE.Color();
+const _treeBarkTint = new THREE.Color();
+const _treeCrownTint = new THREE.Color();
+
+const getMaxCount = (mesh: THREE.InstancedMesh): number =>
+  (mesh.userData.maxCount as number | undefined) ?? mesh.instanceMatrix.count;
+
+const setActiveCount = (mesh: THREE.InstancedMesh, activeCount: number, hasColor = false): void => {
+  const count = Math.min(activeCount, getMaxCount(mesh));
+  mesh.count = count;
+  mesh.visible = count > 0;
+  if (count > 0) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (hasColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+};
+
+// Cohesive Tokyo/Yokohama architectural district color palettes (deterministic per city block)
+const FACTORY_BLOCK_PALETTE = [0xd4dce6, 0xcbd5e1, 0xd8e2ec, 0xe2e8f0] as const;
+const MANSION_BLOCK_PALETTE = [0xefeae2, 0xe5dfd5, 0xddd9d3, 0xe8e2d9, 0xd8dee6] as const;
+const TOWER_BLOCK_PALETTE = [0xcad9ec, 0xd6e2ef, 0xbdd0e6, 0xdfe7f2] as const;
 
 export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number): void {
   const startSeg = baseSeg - EXPRESSWAY.VISIBLE_SEGMENTS_BEHIND;
@@ -100,6 +123,8 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
   let tunnelPoolIdx = 0;
   let treeIdx = 0;
   let broadleafIdx = 0;
+  let nearTreeIdx = 0;
+  let nearBroadleafIdx = 0;
   let catsIdx = 0;
   let paddleIdx = 0;
   let delIdx = 0;
@@ -149,8 +174,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
   if (activeIcLocalMilestone && activeIcLocalAnchor) {
     assets.jctEndGate.visible = false;
     const localS0 = activeIcLocalAnchor.s0;
-    const sigDistances = [330, 670, IC_LOCAL_LENGTH_M];
-    sigDistances.forEach((uDist, idx) => {
+    IC_LOCAL_SIG_DISTANCES.forEach((uDist, idx) => {
       const sig = assets.localSignalPool[idx];
       const ss = localS0 + uDist;
       if (sig && ss >= minS - 40 && ss <= maxS + 40) {
@@ -277,6 +301,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         ? activeIcLocalAnchor.s0
         : -Infinity;
   const inLocalRoad = Boolean(activeIcLocalMilestone && activeIcLocalAnchor);
+  const behindPropCutoff = Math.max(0, EXPRESSWAY.VISIBLE_SEGMENTS_BEHIND - 2);
 
   for (let r = 0; r < ROW_COUNT; r++) {
     const segIndex = startSeg + r;
@@ -447,6 +472,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
     grIslandUv.setXY(mIdx + 2, vCoord, 0.8);
     grIslandUv.setXY(mIdx + 3, vCoord, 0);
 
+    const inLocalGap = inLocalRoad && isIcLocalCurbGap(roadS);
     const grLeftX = inLocalRoad
       ? -5.68
       : prof.rampCollapsed
@@ -470,9 +496,9 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             : rampY > 1.2 || cy > 1.2
               ? 1.54
               : 1.38;
-    if (prof.rampCollapsed) {
+    if (prof.rampCollapsed || inLocalGap) {
       for (let k = 0; k < 4; k++) {
-        grLPos.setXYZ(mIdx + k, cx + rightX * grLeftX, rampY - 0.35, z + rightZ * grLeftX);
+        grLPos.setXYZ(mIdx + k, cx + rightX * grLeftX, (inLocalGap ? cy : rampY) - 0.38, z + rightZ * grLeftX);
       }
     } else {
       const halfBaseL = inLocalRoad ? 0.14 : 0.28;
@@ -495,10 +521,16 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
     const wallHR = inLocalRoad ? 0.28 : inTunRow ? 1.18 : cy > 1.2 ? 1.54 : 1.38;
     const halfBaseR = inLocalRoad ? 0.14 : 0.28;
     const halfTopR = inLocalRoad ? 0.1 : 0.14;
-    grRPos.setXYZ(mIdx, cx + rightX * (grRightX - halfBaseR), cy - 0.04, z + rightZ * (grRightX - halfBaseR));
-    grRPos.setXYZ(mIdx + 1, cx + rightX * (grRightX - halfTopR), cy + wallHR, z + rightZ * (grRightX - halfTopR));
-    grRPos.setXYZ(mIdx + 2, cx + rightX * (grRightX + halfTopR), cy + wallHR, z + rightZ * (grRightX + halfTopR));
-    grRPos.setXYZ(mIdx + 3, cx + rightX * (grRightX + halfBaseR), cy - 0.18, z + rightZ * (grRightX + halfBaseR));
+    if (inLocalGap) {
+      for (let k = 0; k < 4; k++) {
+        grRPos.setXYZ(mIdx + k, cx + rightX * grRightX, cy - 0.38, z + rightZ * grRightX);
+      }
+    } else {
+      grRPos.setXYZ(mIdx, cx + rightX * (grRightX - halfBaseR), cy - 0.04, z + rightZ * (grRightX - halfBaseR));
+      grRPos.setXYZ(mIdx + 1, cx + rightX * (grRightX - halfTopR), cy + wallHR, z + rightZ * (grRightX - halfTopR));
+      grRPos.setXYZ(mIdx + 2, cx + rightX * (grRightX + halfTopR), cy + wallHR, z + rightZ * (grRightX + halfTopR));
+      grRPos.setXYZ(mIdx + 3, cx + rightX * (grRightX + halfBaseR), cy - 0.18, z + rightZ * (grRightX + halfBaseR));
+    }
     grRNorm.setXYZ(mIdx, -0.95, 0.25, 0);
     grRNorm.setXYZ(mIdx + 1, -0.3, 0.95, 0);
     grRNorm.setXYZ(mIdx + 2, 0.3, 0.95, 0);
@@ -516,40 +548,23 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
     const tVCoord = (terS / EXPRESSWAY.SEGMENT_LENGTH) * 0.25;
     const tp = computeTerrainCrossProfile(terS, branchS0);
     const terUrbanW = inLocalRoad ? 0.45 : getUrbanDensityAt(terS) * (1 - tp.surugaW);
-    const tIdx = r * 5;
+    const tIdx = r * 9;
 
-    for (let col = 0; col < 5; col++) {
-      terLPos.setXYZ(tIdx + col, tp.tcx + tp.tRightX * tp.lx[col], tp.ly[col], tz + tp.tRightZ * tp.lx[col]);
-      terRPos.setXYZ(tIdx + col, tp.tcx + tp.tRightX * tp.rx[col], tp.ry[col], tz + tp.tRightZ * tp.rx[col]);
+    for (let col = 0; col < 9; col++) {
+      terLPos.setXYZ(tIdx + col, tp.tcx + tp.tRightX * tp.lx9[col], tp.ly9[col], tz + tp.tRightZ * tp.lx9[col]);
+      terRPos.setXYZ(tIdx + col, tp.tcx + tp.tRightX * tp.rx9[col], tp.ry9[col], tz + tp.tRightZ * tp.rx9[col]);
 
-      const urbMask = col <= 3 ? terUrbanW * (col === 3 ? 0.55 : 1.0) : 0;
+      const urbMask = col <= 6 ? terUrbanW * (col >= 5 ? 0.55 : 1.0) : 0;
       const cR = THREE.MathUtils.lerp(1.0, 0.56, urbMask);
       const cG = THREE.MathUtils.lerp(1.0, 0.54, urbMask);
       const cB = THREE.MathUtils.lerp(1.0, 0.58, urbMask);
       terLCol.setXYZ(tIdx + col, cR, cG, cB);
       terRCol.setXYZ(tIdx + col, cR, cG, cB);
-    }
-    terLNorm.setXYZ(tIdx, 0, 1, 0);
-    terLNorm.setXYZ(tIdx + 1, 0.35, 0.92, 0);
-    terLNorm.setXYZ(tIdx + 2, 0.3, 0.95, 0);
-    terLNorm.setXYZ(tIdx + 3, 0.2, 0.97, 0);
-    terLNorm.setXYZ(tIdx + 4, 0.15, 0.98, 0);
-    terLUv.setXY(tIdx, 0, tVCoord * 0.3);
-    terLUv.setXY(tIdx + 1, 0.25, tVCoord * 0.3);
-    terLUv.setXY(tIdx + 2, 0.5, tVCoord * 0.3);
-    terLUv.setXY(tIdx + 3, 0.75, tVCoord * 0.3);
-    terLUv.setXY(tIdx + 4, 1, tVCoord * 0.3);
 
-    terRNorm.setXYZ(tIdx, 0, 1, 0);
-    terRNorm.setXYZ(tIdx + 1, -0.35, 0.92, 0);
-    terRNorm.setXYZ(tIdx + 2, -0.3, 0.95, 0);
-    terRNorm.setXYZ(tIdx + 3, -0.2, 0.97, 0);
-    terRNorm.setXYZ(tIdx + 4, -0.15, 0.98, 0);
-    terRUv.setXY(tIdx, 0, tVCoord * 0.3);
-    terRUv.setXY(tIdx + 1, 0.25, tVCoord * 0.3);
-    terRUv.setXY(tIdx + 2, 0.5, tVCoord * 0.3);
-    terRUv.setXY(tIdx + 3, 0.75, tVCoord * 0.3);
-    terRUv.setXY(tIdx + 4, 1, tVCoord * 0.3);
+      const uFrac = col / 8;
+      terLUv.setXY(tIdx + col, uFrac, tVCoord * 0.3);
+      terRUv.setXY(tIdx + col, uFrac, tVCoord * 0.3);
+    }
 
     if (r < TOTAL_SEGMENTS) {
       const midS = s + EXPRESSWAY.SEGMENT_LENGTH * 0.5;
@@ -565,9 +580,20 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
       const jctRightTreeBlock =
         !activeJctBranchMilestone && !inLocalRoad ? getMilestoneNear(midS, 1340, 'jct') : null;
 
-      if (propActive && segIndex % 2 === 0) {
+      let cachedMidProf: TerrainCrossProfile | null = null;
+      const getMidProf = (): TerrainCrossProfile => {
+        if (!cachedMidProf) cachedMidProf = computeTerrainCrossProfile(midS, branchS0);
+        return cachedMidProf;
+      };
+
+      const visibleLaneProp = r >= behindPropCutoff;
+      const visibleLargeProp = r >= behindPropCutoff - 1;
+      const visibleLongSpanProp = r >= behindPropCutoff - 2;
+
+      if (visibleLaneProp && propActive && segIndex % 2 === 0) {
+        const catsMax = getMaxCount(assets.catsEyeMesh);
         for (const divX of [-1.875, 1.875]) {
-          if (catsIdx < assets.catsEyeMesh.count) {
+          if (catsIdx < catsMax) {
             _dummy.position.set(cx + rightX * divX, cy + 0.02, z + rightZ * divX);
             _dummy.rotation.set(0, yaw, 0);
             _dummy.scale.set(1, 1, 1);
@@ -575,20 +601,12 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             assets.catsEyeMesh.setMatrixAt(catsIdx++, _dummy.matrix);
           }
         }
-      } else if (!propActive && segIndex % 2 === 0) {
-        for (let k = 0; k < 2; k++) {
-          if (catsIdx < assets.catsEyeMesh.count) {
-            _dummy.position.set(0, -900, 0);
-            _dummy.scale.set(0.001, 0.001, 0.001);
-            _dummy.updateMatrix();
-            assets.catsEyeMesh.setMatrixAt(catsIdx++, _dummy.matrix);
-          }
-        }
       }
 
-      if (propActive && segIndex % 2 === 0) {
+      if (visibleLaneProp && propActive && segIndex % 2 === 0) {
         const delBaseY = inTunnel ? 1.1 : rampY > 1.2 || cy > 1.2 ? 1.48 : 1.32;
-        if (!prof.isPlaza && !prof.rampCollapsed && delIdx < assets.delineatorMesh.count) {
+        const delMax = getMaxCount(assets.delineatorMesh);
+        if (!prof.isPlaza && !prof.rampCollapsed && delIdx < delMax) {
           const delLeftX = prof.hasRamp ? prof.outerX - 0.24 : -8.52;
           _dummy.position.set(cx + rightX * delLeftX, rampY + delBaseY, z + rightZ * delLeftX);
           _dummy.rotation.set(0, yaw, 0);
@@ -596,7 +614,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           _dummy.updateMatrix();
           assets.delineatorMesh.setMatrixAt(delIdx++, _dummy.matrix);
         }
-        if (delIdx < assets.delineatorMesh.count) {
+        if (delIdx < delMax) {
           _dummy.position.set(cx + rightX * 24.22, cy + delBaseY, z + rightZ * 24.22);
           _dummy.rotation.set(0, yaw, 0);
           _dummy.scale.set(1, 0.65, 1);
@@ -605,19 +623,25 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         }
       }
 
-      for (let p = 0; p < 2; p++) {
-        if (paddleIdx < assets.glarePaddleMesh.count) {
-          const ps = s + p * 2.5;
-          if (!inLocalRoad && (!activeJctBranchMilestone || ps >= branchS0 + 2.0)) {
-            _dummy.position.set(roadCenterX(ps) + EXPRESSWAY.MEDIAN_X, roadElevationY(ps) + 1.35, -ps);
-            _dummy.rotation.set(0, -Math.atan2(roadCenterDX(ps), 1), 0);
-            _dummy.scale.set(1, 1, 1);
-          } else {
-            _dummy.position.set(0, -900, 0);
-            _dummy.scale.set(0.001, 0.001, 0.001);
+      if (visibleLaneProp && !inLocalRoad) {
+        const paddleMax = getMaxCount(assets.glarePaddleMesh);
+        for (let p = 0; p < 2; p++) {
+          if (paddleIdx < paddleMax) {
+            const ps = s + p * 2.5;
+            if (!activeJctBranchMilestone || ps >= branchS0 + 2.0) {
+              const pDx = roadCenterDX(ps);
+              const pLen = Math.hypot(pDx, 1);
+              _dummy.position.set(
+                roadCenterX(ps) + (1 / pLen) * EXPRESSWAY.MEDIAN_X,
+                roadElevationY(ps) + 1.35,
+                -ps + (pDx / pLen) * EXPRESSWAY.MEDIAN_X,
+              );
+              _dummy.rotation.set(0, -Math.atan2(pDx, 1), 0);
+              _dummy.scale.set(1, 1, 1);
+              _dummy.updateMatrix();
+              assets.glarePaddleMesh.setMatrixAt(paddleIdx++, _dummy.matrix);
+            }
           }
-          _dummy.updateMatrix();
-          assets.glarePaddleMesh.setMatrixAt(paddleIdx++, _dummy.matrix);
         }
       }
 
@@ -625,17 +649,21 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         const midS20 = s + 10;
         const midX20 = roadCenterX(midS20);
         const midY20 = roadElevationY(midS20);
-        const yaw20 = -Math.atan2(roadCenterDX(midS20), 1);
+        const dx20 = roadCenterDX(midS20);
+        const len20 = Math.hypot(dx20, 1);
+        const rX20 = 1 / len20;
+        const rZ20 = dx20 / len20;
+        const yaw20 = -Math.atan2(dx20, 1);
         const pitch20 = Math.atan(roadElevationDY(midS20));
 
-        if (isSoundBarrierAt(midS20) && sbIdx + 2 <= assets.soundBarrierMesh.count) {
-          _dummy.position.set(midX20 - 8.75, midY20, -midS20);
+        if (visibleLongSpanProp && isSoundBarrierAt(midS20) && sbIdx + 2 <= getMaxCount(assets.soundBarrierMesh)) {
+          _dummy.position.set(midX20 + rX20 * -8.75, midY20, -midS20 + rZ20 * -8.75);
           _dummy.rotation.set(pitch20, yaw20, 0);
           _dummy.scale.set(1, 1, 1);
           _dummy.updateMatrix();
           assets.soundBarrierMesh.setMatrixAt(sbIdx++, _dummy.matrix);
 
-          _dummy.position.set(midX20 + 24.45, midY20, -midS20);
+          _dummy.position.set(midX20 + rX20 * 24.45, midY20, -midS20 + rZ20 * 24.45);
           _dummy.updateMatrix();
           assets.soundBarrierMesh.setMatrixAt(sbIdx++, _dummy.matrix);
         }
@@ -652,55 +680,75 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         }
       }
 
-      if (propActive && urbanW > 0.25 && !inTunnel && segIndex % 5 === 0) {
+      if (visibleLargeProp && propActive && urbanW > 0.25 && !inTunnel && segIndex % 5 === 0) {
         const hashU = Math.abs(Math.sin(segIndex * 19.31) * 43758.5);
         const uFrac = hashU - Math.floor(hashU);
         const uFrac2 = (hashU * 2.71) % 1;
         const uFrac3 = (hashU * 5.33) % 1;
+        const blockId = Math.floor(Math.max(0, midS) / 110);
 
         const cityLeftBlocked = midInRamp || Boolean(midProf.milestone) || Boolean(jctNearProp);
         const cityRightBlocked =
           Boolean(jctNearProp) || (jctRightTreeBlock !== null && jctRightTreeBlock.ds > -320 && jctRightTreeBlock.ds < 1340);
 
+        const cityFacMax = getMaxCount(assets.cityFactoryMesh);
+        const cityManMax = getMaxCount(assets.cityMansionMesh);
+        const cityTowMax = getMaxCount(assets.cityTowerMesh);
+
         const placeCitySide = (isLeft: boolean) => {
-          const profB = computeTerrainCrossProfile(midS, branchS0);
+          const profB = getMidProf();
           const arrX = isLeft ? profB.lx : profB.rx;
           const arrY = isLeft ? profB.ly : profB.ry;
           const sign = isLeft ? -1 : 1;
+          const sideSeed = Math.abs(segIndex) * 7 + (isLeft ? 3 : 11);
+          const blockTheme = (blockId + (isLeft ? 0 : 1)) % 4;
+          const shadeVar = 0.93 + (sideSeed % 5) * 0.025;
 
           const offNear = sign * ((isLeft ? 34 : 44) + uFrac * 18);
           const hitNear = sampleProfileYAndSlope(arrX, arrY, offNear, isLeft);
           if (hitNear.y >= profB.tcy - 12 && Math.abs(hitNear.slope) < 0.55) {
-            if (uFrac2 > 0.45 && cityFacIdx < assets.cityFactoryMesh.count) {
+            if (uFrac2 > 0.45 && cityFacIdx < cityFacMax) {
               _dummy.position.set(profB.tcx + profB.tRightX * offNear, hitNear.y - 0.35, -midS + profB.tRightZ * offNear);
               _dummy.rotation.set(0, yaw + (isLeft ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
               _dummy.scale.set(0.85 + uFrac * 0.35, (0.75 + uFrac3 * 0.5) * urbanW, 0.85 + uFrac2 * 0.35);
               _dummy.updateMatrix();
-              assets.cityFactoryMesh.setMatrixAt(cityFacIdx++, _dummy.matrix);
-            } else if (cityManIdx < assets.cityMansionMesh.count) {
+              assets.cityFactoryMesh.setMatrixAt(cityFacIdx, _dummy.matrix);
+              _cityTint.setHex(FACTORY_BLOCK_PALETTE[blockTheme % FACTORY_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+              assets.cityFactoryMesh.setColorAt(cityFacIdx, _cityTint);
+              cityFacIdx++;
+            } else if (cityManIdx < cityManMax) {
               _dummy.position.set(profB.tcx + profB.tRightX * offNear, hitNear.y - 0.35, -midS + profB.tRightZ * offNear);
               _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
               _dummy.scale.set(0.9 + uFrac2 * 0.35, (0.65 + uFrac3 * 0.55) * urbanW, 0.9 + uFrac * 0.3);
               _dummy.updateMatrix();
-              assets.cityMansionMesh.setMatrixAt(cityManIdx++, _dummy.matrix);
+              assets.cityMansionMesh.setMatrixAt(cityManIdx, _dummy.matrix);
+              _cityTint.setHex(MANSION_BLOCK_PALETTE[blockTheme % MANSION_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+              assets.cityMansionMesh.setColorAt(cityManIdx, _cityTint);
+              cityManIdx++;
             }
           }
 
           const offFar = sign * ((isLeft ? 74 : 84) + uFrac2 * 38);
           const hitFar = sampleProfileYAndSlope(arrX, arrY, offFar, isLeft);
           if (hitFar.y >= profB.tcy - 14 && Math.abs(hitFar.slope) < 0.65) {
-            if (uFrac3 > 0.42 && cityTowIdx < assets.cityTowerMesh.count) {
+            if (uFrac3 > 0.42 && cityTowIdx < cityTowMax) {
               _dummy.position.set(profB.tcx + profB.tRightX * offFar, hitFar.y - 0.45, -midS + profB.tRightZ * offFar);
-              _dummy.rotation.set(0, yaw + Math.floor(uFrac * 4) * (Math.PI * 0.5), 0);
+              _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
               _dummy.scale.set(0.85 + uFrac * 0.4, (0.75 + uFrac2 * 0.7) * urbanW, 0.85 + uFrac3 * 0.4);
               _dummy.updateMatrix();
-              assets.cityTowerMesh.setMatrixAt(cityTowIdx++, _dummy.matrix);
-            } else if (cityManIdx < assets.cityMansionMesh.count) {
+              assets.cityTowerMesh.setMatrixAt(cityTowIdx, _dummy.matrix);
+              _cityTint.setHex(TOWER_BLOCK_PALETTE[blockTheme % TOWER_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+              assets.cityTowerMesh.setColorAt(cityTowIdx, _cityTint);
+              cityTowIdx++;
+            } else if (cityManIdx < cityManMax) {
               _dummy.position.set(profB.tcx + profB.tRightX * offFar, hitFar.y - 0.4, -midS + profB.tRightZ * offFar);
-              _dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
+              _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
               _dummy.scale.set(1.0 + uFrac3 * 0.35, (0.8 + uFrac * 0.55) * urbanW, 0.95 + uFrac2 * 0.35);
               _dummy.updateMatrix();
-              assets.cityMansionMesh.setMatrixAt(cityManIdx++, _dummy.matrix);
+              assets.cityMansionMesh.setMatrixAt(cityManIdx, _dummy.matrix);
+              _cityTint.setHex(MANSION_BLOCK_PALETTE[(blockTheme + 1) % MANSION_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+              assets.cityMansionMesh.setColorAt(cityManIdx, _cityTint);
+              cityManIdx++;
             }
           }
         };
@@ -709,8 +757,17 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         if (!cityRightBlocked) placeCitySide(false);
       }
 
-      if (inLocalRoad && midS >= branchS0 + 18) {
-        if (segIndex % 6 === 0 && localPoleIdx + 2 <= assets.localPoleMesh.count) {
+      const nearLocalSignal = (testS: number, clearanceM: number): boolean => {
+        if (!inLocalRoad) return false;
+        const uLoc = testS - branchS0;
+        for (let i = 0; i < IC_LOCAL_SIG_DISTANCES.length; i++) {
+          if (Math.abs(uLoc - IC_LOCAL_SIG_DISTANCES[i]) < clearanceM) return true;
+        }
+        return false;
+      };
+
+      if (visibleLargeProp && inLocalRoad && midS >= branchS0 + 18) {
+        if (visibleLaneProp && segIndex % 6 === 0 && !nearLocalSignal(midS, 20) && localPoleIdx + 2 <= getMaxCount(assets.localPoleMesh)) {
           _dummy.position.set(cx + rightX * -7.35, cy, z + rightZ * -7.35);
           _dummy.rotation.set(0, yaw, 0);
           _dummy.scale.set(1, 1, 1);
@@ -722,16 +779,16 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           _dummy.updateMatrix();
           assets.localPoleMesh.setMatrixAt(localPoleIdx++, _dummy.matrix);
         }
-        if (segIndex % 3 === 0) {
+        if (segIndex % 3 === 0 && !nearLocalSignal(midS, 24)) {
           const hashB = Math.abs(Math.sin(segIndex * 7.13) * 43758.5);
-          const hProf = computeTerrainCrossProfile(midS, branchS0);
+          const hProf = getMidProf();
           const lType = Math.floor(hashB) % 3;
           const rType = (lType + 1 + (Math.floor(hashB * 3) % 2)) % 3;
           const lSideOff = -14.8 - (hashB % 2.4);
           const rSideOff = 14.3 + ((hashB * 3.1) % 2.4);
 
           const lMesh = assets.localBuildingMeshes[lType];
-          if (lMesh && localHouseIdx[lType] < lMesh.count) {
+          if (lMesh && localHouseIdx[lType] < getMaxCount(lMesh)) {
             const hitL = sampleProfileYAndSlope(hProf.lx, hProf.ly, lSideOff, true);
             const groundY = Math.max(midY - 0.1, hitL.y - 0.08);
             const sx = 0.94 + (hashB % 0.14);
@@ -745,7 +802,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           }
 
           const rMesh = assets.localBuildingMeshes[rType];
-          if (rMesh && localHouseIdx[rType] < rMesh.count) {
+          if (rMesh && localHouseIdx[rType] < getMaxCount(rMesh)) {
             const hitR = sampleProfileYAndSlope(hProf.rx, hProf.ry, rSideOff, false);
             const groundY = Math.max(midY - 0.1, hitR.y - 0.08);
             const sx = 0.94 + ((hashB * 1.3) % 0.14);
@@ -760,16 +817,21 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         }
       }
 
-      if (propActive && midY > 1.2 && !midInRamp && segIndex % 8 === 0 && pierIdx < assets.viaductPierMesh.count) {
-        _dummy.position.set(midX + 7.85, midY - 0.5, -midS);
+      const midDx = roadCenterDX(midS);
+      const midLenXZ = Math.hypot(midDx, 1);
+      const midRx = 1 / midLenXZ;
+      const midRz = midDx / midLenXZ;
+
+      if (visibleLongSpanProp && propActive && midY > 1.2 && !midInRamp && segIndex % 8 === 0 && pierIdx < getMaxCount(assets.viaductPierMesh)) {
+        _dummy.position.set(midX + midRx * 7.85, midY - 0.5, -midS + midRz * 7.85);
         _dummy.rotation.set(0, yaw, 0);
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
         assets.viaductPierMesh.setMatrixAt(pierIdx++, _dummy.matrix);
       }
 
-      if (propActive && !inTunnel && !midInRamp && segIndex % 32 === 0 && emergIdx < assets.emergencyBoxMesh.count) {
-        _dummy.position.set(midX - 8.3, midY, -midS);
+      if (visibleLaneProp && propActive && !inTunnel && !midInRamp && segIndex % 32 === 0 && emergIdx < getMaxCount(assets.emergencyBoxMesh)) {
+        _dummy.position.set(midX + midRx * -8.3, midY, -midS + midRz * -8.3);
         _dummy.rotation.set(0, yaw, 0);
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
@@ -779,6 +841,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
       const branchTreeOrPylonClear = activeJctBranchMilestone ? midS - branchS0 < 560 : false;
       const icNearPylon = !activeJctBranchMilestone && !inLocalRoad ? getMilestoneNear(midS, 360, 'ic') : null;
       if (
+        visibleLargeProp &&
         propActive &&
         !inTunnel &&
         tp.viaductWL < 0.15 &&
@@ -788,9 +851,9 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         !jctNearProp &&
         !branchTreeOrPylonClear &&
         segIndex % 16 === 0 &&
-        pylonIdx < assets.pylonMesh.count
+        pylonIdx < getMaxCount(assets.pylonMesh)
       ) {
-        const pylonProfile = computeTerrainCrossProfile(midS, branchS0);
+        const pylonProfile = getMidProf();
         const side = segIndex % 32 === 0 ? -1 : 1;
         const pylonOffX = side < 0 ? -74 : 84;
         const groundHit = sampleProfileYAndSlope(
@@ -812,7 +875,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         }
       }
 
-      if (!inTunnel && segIndex % 4 === 0) {
+      if (visibleLargeProp && !inTunnel && segIndex % 4 === 0) {
         const hash = Math.abs(Math.sin(segIndex * 12.9898) * 43758.5453);
         const frac1 = hash - Math.floor(hash);
         const frac2 = (hash * 3.7) % 1;
@@ -829,10 +892,60 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           (jctRightTreeBlock !== null && jctRightTreeBlock.ds > -320 && jctRightTreeBlock.ds < 1340) ||
           (inLocalRoad && midS < branchS0 + 25);
 
+        const treeMax = getMaxCount(assets.treeTrunkMesh);
+        const broadleafMax = getMaxCount(assets.broadleafTrunkMesh);
+        const nearTreeMax = getMaxCount(assets.nearTreeTrunkMesh);
+        const nearBroadleafMax = getMaxCount(assets.nearBroadleafTrunkMesh);
+        const isNearTreeZone = r >= behindPropCutoff && r <= behindPropCutoff + 23;
+
+        const emitTreeInstance = (isBroadleaf: boolean, seedFrac1: number, seedFrac2: number) => {
+          _treeBarkTint.setHSL(
+            (isBroadleaf ? 0.08 : 0.075) + (seedFrac1 - 0.5) * 0.022,
+            (isBroadleaf ? 0.25 : 0.32) + seedFrac2 * 0.12,
+            (isBroadleaf ? 0.22 : 0.18) + seedFrac1 * 0.07,
+          );
+          _treeCrownTint.setHSL(
+            (isBroadleaf ? 0.28 : 0.32) + (seedFrac2 - 0.5) * 0.06,
+            (isBroadleaf ? 0.42 : 0.38) + seedFrac1 * 0.17,
+            (isBroadleaf ? 0.20 : 0.16) + seedFrac2 * 0.09,
+          );
+
+          if (isBroadleaf) {
+            if (isNearTreeZone && nearBroadleafIdx < nearBroadleafMax) {
+              assets.nearBroadleafTrunkMesh.setMatrixAt(nearBroadleafIdx, _dummy.matrix);
+              assets.nearBroadleafCrownMesh.setMatrixAt(nearBroadleafIdx, _dummy.matrix);
+              assets.nearBroadleafTrunkMesh.setColorAt(nearBroadleafIdx, _treeBarkTint);
+              assets.nearBroadleafCrownMesh.setColorAt(nearBroadleafIdx, _treeCrownTint);
+              nearBroadleafIdx++;
+            } else if (broadleafIdx < broadleafMax) {
+              assets.broadleafTrunkMesh.setMatrixAt(broadleafIdx, _dummy.matrix);
+              assets.broadleafCrownMesh.setMatrixAt(broadleafIdx, _dummy.matrix);
+              assets.broadleafTrunkMesh.setColorAt(broadleafIdx, _treeBarkTint);
+              assets.broadleafCrownMesh.setColorAt(broadleafIdx, _treeCrownTint);
+              broadleafIdx++;
+            }
+          } else {
+            if (isNearTreeZone && nearTreeIdx < nearTreeMax) {
+              assets.nearTreeTrunkMesh.setMatrixAt(nearTreeIdx, _dummy.matrix);
+              assets.nearTreeCrownMesh.setMatrixAt(nearTreeIdx, _dummy.matrix);
+              assets.nearTreeTrunkMesh.setColorAt(nearTreeIdx, _treeBarkTint);
+              assets.nearTreeCrownMesh.setColorAt(nearTreeIdx, _treeCrownTint);
+              nearTreeIdx++;
+            } else if (treeIdx < treeMax) {
+              assets.treeTrunkMesh.setMatrixAt(treeIdx, _dummy.matrix);
+              assets.treeCrownMesh.setMatrixAt(treeIdx, _dummy.matrix);
+              assets.treeTrunkMesh.setColorAt(treeIdx, _treeBarkTint);
+              assets.treeCrownMesh.setColorAt(treeIdx, _treeCrownTint);
+              treeIdx++;
+            }
+          }
+        };
+
         if (!skipLeftTrees) {
           for (let k = 0; k < 3; k++) {
             const treeS = midS - (k - 1) * 6.8;
-            const treeProf = computeTerrainCrossProfile(treeS, branchS0);
+            if (nearLocalSignal(treeS, 26)) continue;
+            const treeProf = k === 1 ? getMidProf() : computeTerrainCrossProfile(treeS, branchS0);
             const off = (inLocalRoad ? -23.5 : -17.5) - frac1 * 18 - k * 12.0;
             if (urbanW > 0.35 && Math.abs(off) < 135) continue;
             if (treeProf.surugaW > 0.25 || off > Math.min(treeProf.lx[0] - 4.0, -15.0)) continue;
@@ -846,24 +959,15 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             _dummy.rotation.set(leanX, (frac1 + k * 0.67) * Math.PI, leanZ);
             _dummy.scale.set(scale * (0.95 + (k % 2) * 0.1), scale, scale * (0.95 + (k % 2) * 0.1));
             _dummy.updateMatrix();
-            if (k === 1 && segIndex % 8 === 0 && broadleafIdx < assets.broadleafTrunkMesh.count) {
-              assets.broadleafTrunkMesh.setMatrixAt(broadleafIdx, _dummy.matrix);
-              assets.broadleafCrownMesh.setMatrixAt(broadleafIdx, _dummy.matrix);
-              broadleafIdx++;
-            } else if (treeIdx < assets.treeTrunkMesh.count) {
-              assets.treeTrunkMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              assets.treeLowerCrownMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              assets.treeMidCrownMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              assets.treeUpperCrownMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              treeIdx++;
-            }
+            emitTreeInstance(k === 1 && segIndex % 8 === 0, (frac1 + k * 0.31) % 1, (frac2 + k * 0.19) % 1);
           }
         }
 
         if (!skipRightTrees) {
           for (let k = 0; k < 3; k++) {
             const treeS = midS - (k - 1) * 7.2;
-            const treeProf = computeTerrainCrossProfile(treeS, branchS0);
+            if (nearLocalSignal(treeS, 26)) continue;
+            const treeProf = k === 1 ? getMidProf() : computeTerrainCrossProfile(treeS, branchS0);
             const off = (inLocalRoad ? 22.5 : 31.0) + frac2 * 18 + k * 12.0;
             if (urbanW > 0.35 && off < 142) continue;
             if (off < treeProf.rx[0] + 4.0) continue;
@@ -877,52 +981,79 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             _dummy.rotation.set(leanX, (frac2 + k * 0.71) * Math.PI, leanZ);
             _dummy.scale.set(scale, scale * (0.96 + (k % 2) * 0.12), scale);
             _dummy.updateMatrix();
-            if (k === 0 && segIndex % 8 === 4 && broadleafIdx < assets.broadleafTrunkMesh.count) {
-              assets.broadleafTrunkMesh.setMatrixAt(broadleafIdx, _dummy.matrix);
-              assets.broadleafCrownMesh.setMatrixAt(broadleafIdx, _dummy.matrix);
-              broadleafIdx++;
-            } else if (treeIdx < assets.treeTrunkMesh.count) {
-              assets.treeTrunkMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              assets.treeLowerCrownMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              assets.treeMidCrownMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              assets.treeUpperCrownMesh.setMatrixAt(treeIdx, _dummy.matrix);
-              treeIdx++;
-            }
+            emitTreeInstance(k === 0 && segIndex % 8 === 4, (frac2 + k * 0.37) % 1, (frac3 + k * 0.23) % 1);
           }
         }
       }
     }
   }
 
-  const hideUnused = (mesh: THREE.InstancedMesh, fromIdx: number) => {
-    _dummy.position.set(0, -900, 0);
-    _dummy.scale.set(0.001, 0.001, 0.001);
-    _dummy.updateMatrix();
-    for (let i = fromIdx; i < mesh.count; i++) {
-      mesh.setMatrixAt(i, _dummy.matrix);
+  setActiveCount(assets.treeTrunkMesh, treeIdx, true);
+  setActiveCount(assets.treeCrownMesh, treeIdx, true);
+  setActiveCount(assets.broadleafTrunkMesh, broadleafIdx, true);
+  setActiveCount(assets.broadleafCrownMesh, broadleafIdx, true);
+  setActiveCount(assets.nearTreeTrunkMesh, nearTreeIdx, true);
+  setActiveCount(assets.nearTreeCrownMesh, nearTreeIdx, true);
+  setActiveCount(assets.nearBroadleafTrunkMesh, nearBroadleafIdx, true);
+  setActiveCount(assets.nearBroadleafCrownMesh, nearBroadleafIdx, true);
+
+  setActiveCount(assets.delineatorMesh, delIdx);
+  setActiveCount(assets.soundBarrierMesh, sbIdx);
+  setActiveCount(assets.viaductPierMesh, pierIdx);
+  setActiveCount(assets.emergencyBoxMesh, emergIdx);
+  setActiveCount(assets.pylonMesh, pylonIdx);
+  setActiveCount(assets.localPoleMesh, localPoleIdx);
+  assets.localBuildingMeshes.forEach((hm, idx) => setActiveCount(hm, localHouseIdx[idx]));
+  const computeSmoothTerrainNormals = (
+    posAttr: THREE.BufferAttribute,
+    normAttr: THREE.BufferAttribute,
+  ) => {
+    for (let r = 0; r < ROW_COUNT; r++) {
+      const rPrev = r > 0 ? r - 1 : r;
+      const rNext = r < ROW_COUNT - 1 ? r + 1 : r;
+      for (let c = 0; c < 9; c++) {
+        const cPrev = c > 0 ? c - 1 : c;
+        const cNext = c < 8 ? c + 1 : c;
+        const idx = r * 9 + c;
+        const iC0 = r * 9 + cPrev;
+        const iC1 = r * 9 + cNext;
+        const iR0 = rPrev * 9 + c;
+        const iR1 = rNext * 9 + c;
+
+        const dcx = posAttr.getX(iC1) - posAttr.getX(iC0);
+        const dcy = posAttr.getY(iC1) - posAttr.getY(iC0);
+        const dcz = posAttr.getZ(iC1) - posAttr.getZ(iC0);
+
+        const drx = posAttr.getX(iR1) - posAttr.getX(iR0);
+        const dry = posAttr.getY(iR1) - posAttr.getY(iR0);
+        const drz = posAttr.getZ(iR1) - posAttr.getZ(iR0);
+
+        let nx = dcy * drz - dcz * dry;
+        let ny = dcz * drx - dcx * drz;
+        let nz = dcx * dry - dcy * drx;
+        if (ny < 0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        const len = Math.hypot(nx, ny, nz);
+        if (len > 1e-5) {
+          normAttr.setXYZ(idx, nx / len, ny / len, nz / len);
+        } else {
+          normAttr.setXYZ(idx, 0, 1, 0);
+        }
+      }
     }
-    mesh.instanceMatrix.needsUpdate = true;
   };
 
-  hideUnused(assets.treeTrunkMesh, treeIdx);
-  hideUnused(assets.treeLowerCrownMesh, treeIdx);
-  hideUnused(assets.treeMidCrownMesh, treeIdx);
-  hideUnused(assets.treeUpperCrownMesh, treeIdx);
-  hideUnused(assets.broadleafTrunkMesh, broadleafIdx);
-  hideUnused(assets.broadleafCrownMesh, broadleafIdx);
+  computeSmoothTerrainNormals(terLPos, terLNorm);
+  computeSmoothTerrainNormals(terRPos, terRNorm);
 
-  hideUnused(assets.delineatorMesh, delIdx);
-  hideUnused(assets.soundBarrierMesh, sbIdx);
-  hideUnused(assets.viaductPierMesh, pierIdx);
-  hideUnused(assets.emergencyBoxMesh, emergIdx);
-  hideUnused(assets.pylonMesh, pylonIdx);
-  hideUnused(assets.localPoleMesh, localPoleIdx);
-  assets.localBuildingMeshes.forEach((hm, idx) => hideUnused(hm, localHouseIdx[idx]));
-  hideUnused(assets.cityFactoryMesh, cityFacIdx);
-  hideUnused(assets.cityMansionMesh, cityManIdx);
-  hideUnused(assets.cityTowerMesh, cityTowIdx);
-  hideUnused(assets.catsEyeMesh, catsIdx);
-  hideUnused(assets.glarePaddleMesh, paddleIdx);
+  setActiveCount(assets.cityFactoryMesh, cityFacIdx, true);
+  setActiveCount(assets.cityMansionMesh, cityManIdx, true);
+  setActiveCount(assets.cityTowerMesh, cityTowIdx, true);
+  setActiveCount(assets.catsEyeMesh, catsIdx);
+  setActiveCount(assets.glarePaddleMesh, paddleIdx);
 
   roadPos.needsUpdate = true;
   roadNorm.needsUpdate = true;
@@ -979,24 +1110,31 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
   terRUv.needsUpdate = true;
   terRCol.needsUpdate = true;
 
-  assets.catsEyeMesh.instanceMatrix.needsUpdate = true;
-  assets.glarePaddleMesh.instanceMatrix.needsUpdate = true;
-
-  const firstLampSeg = Math.ceil(startSeg / 8) * 8;
-  for (let i = 0; i < assets.lamps.length; i++) {
-    const lampS = (firstLampSeg + i * 8) * EXPRESSWAY.SEGMENT_LENGTH;
-    const lamp = assets.lamps[i];
-    if (inLocalRoad || (activeJctBranchMilestone && lampS < branchS0 + 18) || isTunnelAt(lampS)) {
-      lamp.group.visible = false;
-    } else {
-      lamp.group.visible = true;
-      const lx = roadCenterX(lampS) + EXPRESSWAY.MEDIAN_X;
+  let lampIdx = 0;
+  if (!inLocalRoad) {
+    const lampMax = getMaxCount(assets.lampPoleMesh);
+    const firstLampSeg = Math.ceil((startSeg + behindPropCutoff - 1) / 8) * 8;
+    for (let i = 0; i < lampMax; i++) {
+      const lampS = (firstLampSeg + i * 8) * EXPRESSWAY.SEGMENT_LENGTH;
+      if (lampS > maxS) break;
+      if ((activeJctBranchMilestone && lampS < branchS0 + 18) || isTunnelAt(lampS)) continue;
+      const lDx = roadCenterDX(lampS);
+      const lLen = Math.hypot(lDx, 1);
+      const lx = roadCenterX(lampS) + (1 / lLen) * EXPRESSWAY.MEDIAN_X;
       const ly = roadElevationY(lampS) + 0.5;
-      const yaw = -Math.atan2(roadCenterDX(lampS), 1);
-      lamp.group.position.set(lx, ly, -lampS);
-      lamp.group.rotation.set(0, yaw + Math.PI, 0);
+      const lz = -lampS + (lDx / lLen) * EXPRESSWAY.MEDIAN_X;
+      const yaw = -Math.atan2(lDx, 1);
+      _dummy.position.set(lx, ly, lz);
+      _dummy.rotation.set(0, yaw + Math.PI, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      assets.lampPoleMesh.setMatrixAt(lampIdx, _dummy.matrix);
+      assets.lampBulbMesh.setMatrixAt(lampIdx, _dummy.matrix);
+      lampIdx++;
     }
   }
+  setActiveCount(assets.lampPoleMesh, lampIdx);
+  setActiveCount(assets.lampBulbMesh, lampIdx);
 
   if (!inLocalRoad) {
     const playerS = baseSeg * EXPRESSWAY.SEGMENT_LENGTH;

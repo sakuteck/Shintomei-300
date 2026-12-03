@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   EXPRESSWAY,
   IC_LOCAL_LENGTH_M,
+  IC_LOCAL_SIG_DISTANCES,
   JCT_BRANCH_LENGTH_M,
   PARKING_BAY_COORDS,
   ROUTE_TOTAL_LENGTH_M,
@@ -77,6 +78,46 @@ export function getIcLocalStartS(): number {
 
 export function getIcLocalEndS(): number {
   return (activeIcLocalAnchor ? activeIcLocalAnchor.s0 : 0) + IC_LOCAL_LENGTH_M;
+}
+
+export function getIcLocalSignalInfo(s: number): {
+  index: number;
+  dist: number;
+  sigS: number;
+  ds: number;
+} | null {
+  if (!activeIcLocalMilestone || !activeIcLocalAnchor) return null;
+  const s0 = activeIcLocalAnchor.s0;
+  let bestIdx = -1;
+  let bestDist = 0;
+  let bestSigS = 0;
+  let bestDs = 0;
+  let bestAbs = Infinity;
+  for (let i = 0; i < IC_LOCAL_SIG_DISTANCES.length; i++) {
+    const dist = IC_LOCAL_SIG_DISTANCES[i];
+    const sigS = s0 + dist;
+    const ds = s - sigS;
+    const absDs = Math.abs(ds);
+    if (absDs < 35 && absDs < bestAbs) {
+      bestAbs = absDs;
+      bestIdx = i;
+      bestDist = dist;
+      bestSigS = sigS;
+      bestDs = ds;
+    }
+  }
+  if (bestIdx < 0) return null;
+  return { index: bestIdx, dist: bestDist, sigS: bestSigS, ds: bestDs };
+}
+
+export function isIcLocalCurbGap(s: number): boolean {
+  if (!activeIcLocalMilestone || !activeIcLocalAnchor) return false;
+  const s0 = activeIcLocalAnchor.s0;
+  for (let i = 0; i < IC_LOCAL_SIG_DISTANCES.length; i++) {
+    const sigS = s0 + IC_LOCAL_SIG_DISTANCES[i];
+    if (Math.abs(s - sigS) < 8.5) return true;
+  }
+  return false;
 }
 
 export function mainRoadCenterX(s: number): number {

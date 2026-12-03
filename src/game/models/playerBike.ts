@@ -332,10 +332,10 @@ export function createPlayerBike(
     bodyPivot.add(mirrorFace);
   }
 
-  // Carbon Instrument Housing Hood, Brushed Titanium Bezel, Shift-Light Brow + Live 5-inch Full-Color MotoGP TFT Display
-  const dashHood = new THREE.Mesh(new THREE.BoxGeometry(0.285, 0.152, 0.042), carbonMat);
-  dashHood.position.set(0, 0.996, -0.716);
-  dashHood.rotation.x = -0.62;
+  // Carbon Instrument Housing Hood, Brushed Titanium Bezel, Shift-Light Brow + Live 5.5-inch Full-Color MotoGP TFT Display
+  const dashHood = new THREE.Mesh(new THREE.BoxGeometry(0.312, 0.168, 0.042), carbonMat);
+  dashHood.position.set(0, 1.008, -0.712);
+  dashHood.rotation.x = -0.46;
   bodyPivot.add(dashHood);
 
   const dashBezelMat = new THREE.MeshStandardMaterial({
@@ -344,32 +344,32 @@ export function createPlayerBike(
     roughness: 0.22,
     envMapIntensity: 0.85,
   });
-  const dashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.258, 0.136, 0.012), dashBezelMat);
-  dashBezel.position.set(0, 0.997, -0.697);
-  dashBezel.rotation.x = -0.62;
+  const dashBezel = new THREE.Mesh(new THREE.BoxGeometry(0.288, 0.15, 0.012), dashBezelMat);
+  dashBezel.position.set(0, 1.008, -0.691);
+  dashBezel.rotation.x = -0.46;
   bodyPivot.add(dashBezel);
 
-  const dashVisorLip = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.014, 0.068), sharedDarkTrimMat);
-  dashVisorLip.position.set(0, 1.064, -0.722);
-  dashVisorLip.rotation.x = -0.32;
+  const dashVisorLip = new THREE.Mesh(new THREE.BoxGeometry(0.316, 0.012, 0.062), sharedDarkTrimMat);
+  dashVisorLip.position.set(0, 1.084, -0.718);
+  dashVisorLip.rotation.x = -0.26;
   bodyPivot.add(dashVisorLip);
 
-  const shiftLightPod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.014, 0.018), sharedInteriorMat);
-  shiftLightPod.position.set(0, 1.055, -0.706);
-  shiftLightPod.rotation.x = -0.58;
+  const shiftLightPod = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.014, 0.018), sharedInteriorMat);
+  shiftLightPod.position.set(0, 1.074, -0.702);
+  shiftLightPod.rotation.x = -0.44;
   bodyPivot.add(shiftLightPod);
 
   const tftScreenMat = new THREE.MeshStandardMaterial({
     map: textures.bikeDashTexture,
     emissive: 0xffffff,
     emissiveMap: textures.bikeDashTexture,
-    emissiveIntensity: 1.32,
+    emissiveIntensity: 1.42,
     roughness: 0.08,
     metalness: 0.04,
   });
-  const tftDash = new THREE.Mesh(new THREE.PlaneGeometry(0.246, 0.124), tftScreenMat);
-  tftDash.position.set(0, 0.998, -0.690);
-  tftDash.rotation.x = -0.62;
+  const tftDash = new THREE.Mesh(new THREE.PlaneGeometry(0.278, 0.142), tftScreenMat);
+  tftDash.position.set(0, 1.009, -0.684);
+  tftDash.rotation.x = -0.46;
   bodyPivot.add(tftDash);
 
   // 4. Contoured Seat, Bump-Stop & Hollow-Vented MotoGP Tail Cowl
@@ -612,25 +612,25 @@ export function createPlayerBike(
   bodyPivot.add(frontSteerPivot);
   frontSteerPivots.push(frontSteerPivot);
 
-  // CNC Machined Billet Upper Triple Clamp, Anodized Fork Preload Caps, Gold Steering Damper & Clip-Ons
-  const upperTriple = new THREE.Mesh(new THREE.BoxGeometry(0.255, 0.024, 0.095), alloyMat);
-  upperTriple.position.set(0, 0.63, 0.19);
+  // Low-profile CNC Upper Triple Clamp & Cleanly Tucked Steering Damper + Raised Clip-On Handlebars
+  const upperTriple = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.018, 0.085), alloyMat);
+  upperTriple.position.set(0, 0.602, 0.19);
   upperTriple.rotation.x = -0.38;
   frontSteerPivot.add(upperTriple);
 
-  const stemNut = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.022, 0.016, 6), goldForkMat);
-  stemNut.position.set(0, 0.646, 0.19);
+  const stemNut = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.008, 6), goldForkMat);
+  stemNut.position.set(0, 0.612, 0.19);
   stemNut.rotation.x = -0.38;
   frontSteerPivot.add(stemNut);
 
-  const damperBody = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 12), goldForkMat);
+  const damperBody = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.14, 12), goldForkMat);
   damperBody.rotation.z = Math.PI / 2;
-  damperBody.position.set(0.02, 0.655, 0.235);
+  damperBody.position.set(0.02, 0.614, 0.232);
   frontSteerPivot.add(damperBody);
 
-  const damperRod = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.24, 10), sharedChromeMat);
+  const damperRod = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.21, 10), sharedChromeMat);
   damperRod.rotation.z = Math.PI / 2;
-  damperRod.position.set(-0.01, 0.655, 0.235);
+  damperRod.position.set(-0.01, 0.614, 0.232);
   frontSteerPivot.add(damperRod);
 
   const blueAnodizedMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.88, roughness: 0.18 });
@@ -647,19 +647,19 @@ export function createPlayerBike(
   let clutchLeverPivot: THREE.Group | undefined;
 
   for (const side of [-1, 1]) {
-    const forkOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.026, 0.44, 16), goldForkMat);
-    forkOuter.position.set(side * 0.105, 0.45, 0.11);
+    const forkOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.42, 16), goldForkMat);
+    forkOuter.position.set(side * 0.105, 0.43, 0.11);
     forkOuter.rotation.x = -0.38;
     frontSteerPivot.add(forkOuter);
 
-    // Top Ohlins preload hex cap visible in cockpit view
-    const forkCap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.025, 0.018, 12), blueAnodizedMat);
-    forkCap.position.set(side * 0.105, 0.652, 0.195);
+    // Compact fork preload cap tucked cleanly below dash sightline
+    const forkCap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.021, 0.012, 12), blueAnodizedMat);
+    forkCap.position.set(side * 0.105, 0.612, 0.195);
     forkCap.rotation.x = -0.38;
     frontSteerPivot.add(forkCap);
 
-    const preloadDial = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 6), goldForkMat);
-    preloadDial.position.set(side * 0.105, 0.662, 0.2);
+    const preloadDial = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.008, 6), goldForkMat);
+    preloadDial.position.set(side * 0.105, 0.619, 0.2);
     preloadDial.rotation.x = -0.38;
     frontSteerPivot.add(preloadDial);
 
@@ -668,57 +668,57 @@ export function createPlayerBike(
     forkInner.rotation.x = -0.38;
     frontSteerPivot.add(forkInner);
 
-    // Clip-on bars, rubber grips, bar-end weights & switchcubes
-    const clipOn = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.23, 12), sharedDarkTrimMat);
+    // Prominent raised clip-on bars, rubber grips, bar-end weights & switchcubes framing lower Hood view
+    const clipOn = new THREE.Mesh(new THREE.CylinderGeometry(0.0145, 0.0145, 0.25, 14), sharedDarkTrimMat);
     clipOn.rotation.z = Math.PI / 2;
-    clipOn.rotation.y = side * 0.14;
-    clipOn.position.set(side * 0.205, 0.642, 0.18);
+    clipOn.rotation.y = side * 0.15;
+    clipOn.position.set(side * 0.215, 0.674, 0.198);
     frontSteerPivot.add(clipOn);
 
     if (side > 0) {
       throttleGripPivot = new THREE.Group();
-      throttleGripPivot.position.set(0.255, 0.642, 0.19);
-      throttleGripPivot.rotation.y = 0.14;
-      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0195, 0.0195, 0.115, 16), sharedInteriorMat);
+      throttleGripPivot.position.set(0.268, 0.674, 0.208);
+      throttleGripPivot.rotation.y = 0.15;
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0205, 0.0205, 0.12, 18), sharedInteriorMat);
       grip.rotation.z = Math.PI / 2;
       throttleGripPivot.add(grip);
       const gripStripe = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.006, 0.012), redSwitchMat);
-      gripStripe.position.set(-0.044, 0.019, -0.005);
+      gripStripe.position.set(-0.044, 0.02, -0.005);
       throttleGripPivot.add(gripStripe);
       frontSteerPivot.add(throttleGripPivot);
     } else {
-      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.115, 14), sharedInteriorMat);
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0205, 0.0205, 0.12, 18), sharedInteriorMat);
       grip.rotation.z = Math.PI / 2;
-      grip.rotation.y = side * 0.14;
-      grip.position.set(side * 0.255, 0.642, 0.19);
+      grip.rotation.y = side * 0.15;
+      grip.position.set(side * 0.268, 0.674, 0.208);
       frontSteerPivot.add(grip);
     }
 
-    const barEnd = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.028, 12), alloyMat);
+    const barEnd = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.03, 14), alloyMat);
     barEnd.rotation.z = Math.PI / 2;
-    barEnd.rotation.y = side * 0.14;
-    barEnd.position.set(side * 0.325, 0.642, 0.2);
+    barEnd.rotation.y = side * 0.15;
+    barEnd.position.set(side * 0.34, 0.674, 0.218);
     frontSteerPivot.add(barEnd);
 
-    const switchPod = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.042, 0.046), sharedDarkTrimMat);
-    switchPod.position.set(side * 0.185, 0.648, 0.175);
+    const switchPod = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.04, 0.044), sharedDarkTrimMat);
+    switchPod.position.set(side * 0.194, 0.678, 0.194);
     frontSteerPivot.add(switchPod);
 
     const switchBtn = new THREE.Mesh(
       new THREE.BoxGeometry(0.016, 0.018, 0.014),
       side > 0 ? redSwitchMat : blueAnodizedMat,
     );
-    switchBtn.position.set(side * 0.185, 0.654, 0.198);
+    switchBtn.position.set(side * 0.194, 0.684, 0.215);
     frontSteerPivot.add(switchBtn);
 
     const leverPivot = new THREE.Group();
-    leverPivot.position.set(side * 0.19, 0.635, 0.142);
-    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.012, 0.015), alloyMat);
-    lever.position.set(side * 0.056, 0, -0.007);
-    lever.rotation.y = side * -0.14;
+    leverPivot.position.set(side * 0.202, 0.668, 0.16);
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.013, 0.015), alloyMat);
+    lever.position.set(side * 0.06, 0, -0.008);
+    lever.rotation.y = side * -0.15;
     leverPivot.add(lever);
-    const leverBall = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), alloyMat);
-    leverBall.position.set(side * 0.112, 0, -0.015);
+    const leverBall = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 12, 10), alloyMat);
+    leverBall.position.set(side * 0.12, 0, -0.017);
     leverPivot.add(leverBall);
     frontSteerPivot.add(leverPivot);
     if (side > 0) {
@@ -728,12 +728,12 @@ export function createPlayerBike(
     }
 
     if (side > 0) {
-      // Right-hand Brembo master-cylinder fluid cup visible in cockpit
-      const resCup = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.018, 0.036, 14), amberFluidMat);
-      resCup.position.set(0.16, 0.692, 0.145);
+      // Compact low-profile Brembo brake fluid cup tucked cleanly beside right clip-on
+      const resCup = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.012, 0.024, 14), amberFluidMat);
+      resCup.position.set(0.172, 0.668, 0.155);
       frontSteerPivot.add(resCup);
-      const resCap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.008, 14), sharedDarkTrimMat);
-      resCap.position.set(0.16, 0.712, 0.145);
+      const resCap = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.006, 14), sharedDarkTrimMat);
+      resCap.position.set(0.172, 0.682, 0.155);
       frontSteerPivot.add(resCap);
     }
 

@@ -36,6 +36,7 @@ export interface TrafficStepContext {
   refS: number;
   enablePlayerInteraction: boolean;
   activeWeather: ActiveWeather;
+  shadowsEnabled?: boolean;
   player: PlayerRuntimeState;
   world: HighwayWorld;
   audio: HighwayAudioEngine;
@@ -300,6 +301,7 @@ export class TrafficController {
       refS,
       enablePlayerInteraction,
       activeWeather,
+      shadowsEnabled = false,
       player,
       world,
       audio,
@@ -311,9 +313,17 @@ export class TrafficController {
     const blinkPhase = Math.floor(performance.now() / 320) % 2 === 0;
     const patrolPhase = Math.floor(performance.now() / 190) % 2 === 0;
     const playerSpec = VEHICLE_SPECS[player.vehicleType];
+    const allowBehindView = player.isReversing || player.inFreePlaza;
+    const minVisibleRelS = allowBehindView ? -85 : -14;
+    const maxVisibleRelS =
+      activeWeather === ActiveWeather.Fog ? 260 : Boolean(player.icLocalState) ? 420 : 540;
     const inViaduct = player.jctState?.phase === 'viaduct';
     const inJct = Boolean(player.jctState);
     const inLocal = Boolean(player.icLocalState);
+    const playerTurnedOffMain = Boolean(
+      player.icLocalState &&
+        (player.icLocalState.crossDir !== 0 || Math.abs(player.icLocalState.heading) > 0.32),
+    );
     const playerInMerge =
       enablePlayerInteraction &&
       !player.jctState &&
@@ -467,7 +477,7 @@ export class TrafficController {
         tv.hazardTimer = Math.max(0, tv.hazardTimer - dt);
       }
 
-      tv.s += tv.speedMs * dt;
+      tv.s += (tv.speedMs * dt) / Math.hypot(roadCenterDX(tv.s), 1);
 
       const relS = tv.s - refS;
       if (relS < -85 || relS > (inLocal ? 450 : 760)) {
@@ -529,36 +539,54 @@ export class TrafficController {
         tv.speedMs = tv.cruiseSpeedMs;
       }
 
-      const tx = roadCenterX(tv.s) + tv.laneOffset;
-      const ty = roadElevationY(tv.s);
-      const tYaw = -Math.atan2(roadCenterDX(tv.s), 1);
-      const laneChangeYaw = tv.speedMs > 1 ? Math.atan2(-tv.laneChangeLatVel, tv.speedMs) * 0.9 : 0;
-      const tPitch = Math.atan(roadElevationDY(tv.s));
-      tv.rig.root.position.set(tx, ty, -tv.s);
-      tv.rig.root.rotation.set(tPitch, tYaw + laneChangeYaw + tv.crashYaw, tv.crashRoll);
+      const visRelS = tv.s - refS;
+      const isVisible = visRelS >= minVisibleRelS && visRelS <= maxVisibleRelS;
+      tv.rig.root.visible = isVisible;
 
-      for (const w of tv.rig.wheels) {
-        w.rotation.x -= (tv.speedMs / 0.34) * dt;
+      if (isVisible) {
+        const dx = roadCenterDX(tv.s);
+        const lenXZ = Math.hypot(dx, 1);
+        const tx = roadCenterX(tv.s) + (1 / lenXZ) * tv.laneOffset;
+        const ty = roadElevationY(tv.s);
+        const tz = -tv.s + (dx / lenXZ) * tv.laneOffset;
+        const tYaw = -Math.atan2(dx, 1);
+        const laneChangeYaw = tv.speedMs > 1 ? Math.atan2(-tv.laneChangeLatVel, tv.speedMs) * 0.9 : 0;
+        const tPitch = Math.atan(roadElevationDY(tv.s));
+        tv.rig.root.position.set(tx, ty, tz);
+        tv.rig.root.rotation.set(tPitch, tYaw + laneChangeYaw + tv.crashYaw, tv.crashRoll);
+
+        if (visRelS < 135) {
+          for (const w of tv.rig.wheels) {
+            w.rotation.x -= (tv.speedMs / 0.34) * dt;
+          }
+        }
+
+        if (tv.rig.shadowMeshes) {
+          const castNow = shadowsEnabled && visRelS > -10 && visRelS < 95;
+          for (const sm of tv.rig.shadowMeshes) {
+            if (sm.castShadow !== castNow) sm.castShadow = castNow;
+          }
+        }
+
+        const inTun = isTunnelAt(tv.s);
+        const hazardOn = tv.hazardTimer > 0 && blinkPhase;
+        tv.rig.tailLightMat.emissiveIntensity = tv.isBraking ? 4.2 : headlightsOn || inTun ? 1.5 : 0.35;
+        tv.rig.headLightMat.emissiveIntensity = headlightsOn || inTun ? 2.4 : 0.25;
+        tv.rig.leftBlinkerMat.emissiveIntensity =
+          hazardOn || (tv.blinkerDir === -1 && blinkPhase) ? 3.8 : 0.0;
+        tv.rig.rightBlinkerMat.emissiveIntensity =
+          hazardOn || (tv.blinkerDir === 1 && blinkPhase) ? 3.8 : 0.0;
+
+        if (tv.rig.patrolLightLeftMat && tv.rig.patrolLightRightMat) {
+          tv.rig.patrolLightLeftMat.emissiveIntensity = patrolPhase ? 3.5 : 0.2;
+          tv.rig.patrolLightRightMat.emissiveIntensity = patrolPhase ? 0.2 : 3.5;
+        }
+        if (tv.rig.patrolFrontFlashMat) {
+          tv.rig.patrolFrontFlashMat.emissiveIntensity = patrolPhase ? 2.8 : 0.3;
+        }
       }
 
-      const inTun = isTunnelAt(tv.s);
-      const hazardOn = tv.hazardTimer > 0 && blinkPhase;
-      tv.rig.tailLightMat.emissiveIntensity = tv.isBraking ? 4.2 : headlightsOn || inTun ? 1.5 : 0.35;
-      tv.rig.headLightMat.emissiveIntensity = headlightsOn || inTun ? 2.4 : 0.25;
-      tv.rig.leftBlinkerMat.emissiveIntensity =
-        hazardOn || (tv.blinkerDir === -1 && blinkPhase) ? 3.8 : 0.0;
-      tv.rig.rightBlinkerMat.emissiveIntensity =
-        hazardOn || (tv.blinkerDir === 1 && blinkPhase) ? 3.8 : 0.0;
-
-      if (tv.rig.patrolLightLeftMat && tv.rig.patrolLightRightMat) {
-        tv.rig.patrolLightLeftMat.emissiveIntensity = patrolPhase ? 3.5 : 0.2;
-        tv.rig.patrolLightRightMat.emissiveIntensity = patrolPhase ? 0.2 : 3.5;
-      }
-      if (tv.rig.patrolFrontFlashMat) {
-        tv.rig.patrolFrontFlashMat.emissiveIntensity = patrolPhase ? 2.8 : 0.3;
-      }
-
-      if (enablePlayerInteraction && !inViaduct && !player.inFreePlaza) {
+      if (enablePlayerInteraction && !inViaduct && !player.inFreePlaza && !playerTurnedOffMain) {
         const halfLenSum = spec.length * 0.5 + playerSpec.HALF_LENGTH_M;
         const halfWidthSum = spec.width * 0.5 + playerSpec.HALF_WIDTH_M;
         const dS = tv.s - player.s;
@@ -633,10 +661,12 @@ export class TrafficController {
 
           const contactS = THREE.MathUtils.lerp(player.s, tv.s, 0.5);
           const contactLane = THREE.MathUtils.lerp(player.laneOffset, tv.laneOffset, 0.5);
+          const cDx = roadCenterDX(contactS);
+          const cLenXZ = Math.hypot(cDx, 1);
           world.emitCollisionBurst(
-            roadCenterX(contactS) + contactLane,
+            roadCenterX(contactS) + (1 / cLenXZ) * contactLane,
             getSurfaceElevationAt(contactS, contactLane) + 0.55,
-            -contactS,
+            -contactS + (cDx / cLenXZ) * contactLane,
             pushDir,
             dS > 0 ? 0.65 : -0.65,
             player.speedMs,
@@ -719,7 +749,7 @@ export class TrafficController {
     for (let i = 0; i < Math.min(preset.oncomingCount, this.oncomingPool.length); i++) {
       const ov = this.oncomingPool[i];
       if (!ov.active) continue;
-      ov.s -= ov.speedMs * dt;
+      ov.s -= (ov.speedMs * dt) / Math.hypot(roadCenterDX(ov.s), 1);
       if (ov.s < refS - 95 || ov.s > refS + (inLocal ? 480 : 820)) {
         let candidateS = refS + (inLocal ? 280 : 640) + Math.random() * 140;
         for (let attempt = 0; attempt < 6; attempt++) {
@@ -740,18 +770,34 @@ export class TrafficController {
           ov.speedMs = ov.cruiseSpeedMs;
         }
       }
-      const ox = roadCenterX(ov.s) + ov.laneOffset;
-      const oy = roadElevationY(ov.s);
-      const oYaw = -Math.atan2(roadCenterDX(ov.s), 1) + Math.PI;
-      const oPitch = -Math.atan(roadElevationDY(ov.s));
-      ov.rig.root.position.set(ox, oy, -ov.s);
-      ov.rig.root.rotation.set(oPitch, oYaw, 0);
+      const oncRelS = ov.s - refS;
+      const oncVisible = oncRelS >= minVisibleRelS && oncRelS <= maxVisibleRelS;
+      ov.rig.root.visible = oncVisible;
 
-      const inTun = !inLocal && isTunnelAt(ov.s);
-      ov.rig.headLightMat.emissiveIntensity = headlightsOn || inTun ? 3.5 : 0.4;
-      ov.rig.tailLightMat.emissiveIntensity = headlightsOn || inTun ? 1.4 : 0.3;
+      if (oncVisible) {
+        const dx = roadCenterDX(ov.s);
+        const lenXZ = Math.hypot(dx, 1);
+        const ox = roadCenterX(ov.s) + (1 / lenXZ) * ov.laneOffset;
+        const oy = roadElevationY(ov.s);
+        const oz = -ov.s + (dx / lenXZ) * ov.laneOffset;
+        const oYaw = -Math.atan2(dx, 1) + Math.PI;
+        const oPitch = -Math.atan(roadElevationDY(ov.s));
+        ov.rig.root.position.set(ox, oy, oz);
+        ov.rig.root.rotation.set(oPitch, oYaw, 0);
 
-      if (enablePlayerInteraction && inLocal && !player.inFreePlaza) {
+        if (ov.rig.shadowMeshes) {
+          const castNow = shadowsEnabled && oncRelS > -10 && oncRelS < 95;
+          for (const sm of ov.rig.shadowMeshes) {
+            if (sm.castShadow !== castNow) sm.castShadow = castNow;
+          }
+        }
+
+        const inTun = !inLocal && isTunnelAt(ov.s);
+        ov.rig.headLightMat.emissiveIntensity = headlightsOn || inTun ? 3.5 : 0.4;
+        ov.rig.tailLightMat.emissiveIntensity = headlightsOn || inTun ? 1.4 : 0.3;
+      }
+
+      if (enablePlayerInteraction && inLocal && !player.inFreePlaza && !playerTurnedOffMain) {
         const oSpec = TRAFFIC_SPECS[ov.archetype];
         const halfLenSum = oSpec.length * 0.5 + playerSpec.HALF_LENGTH_M;
         const halfWidthSum = oSpec.width * 0.5 + playerSpec.HALF_WIDTH_M;
@@ -769,10 +815,12 @@ export class TrafficController {
           player.impactPitchVel -= 2.4;
           player.impactRollVel += pushDir * 2.5;
           player.impactShock = Math.max(player.impactShock, 0.5 + severity * 0.5);
+          const oColDx = roadCenterDX(player.s);
+          const oColLen = Math.hypot(oColDx, 1);
           world.emitCollisionBurst(
-            roadCenterX(player.s) + player.laneOffset,
+            roadCenterX(player.s) + (1 / oColLen) * player.laneOffset,
             roadElevationY(player.s) + 0.55,
-            -player.s,
+            -player.s + (oColDx / oColLen) * player.laneOffset,
             pushDir,
             0.7,
             player.speedMs,

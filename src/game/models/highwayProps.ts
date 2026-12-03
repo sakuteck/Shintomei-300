@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ProceduralTexturePack } from '../textures';
 
 function buildChamferedCanopyGeo(width: number, height: number, depth: number): THREE.BufferGeometry {
@@ -439,42 +440,62 @@ export function createGantryStructure(
   const centerX = (leftX + rightX) / 2;
   const beamY = 7.25;
 
-  const pillarGeo = new THREE.CylinderGeometry(0.24, 0.28, beamY + 0.7, 12);
-  const plinthGeo = new THREE.CylinderGeometry(0.38, 0.44, 0.65, 12);
-  const leftPillar = new THREE.Mesh(pillarGeo, steelMat);
-  leftPillar.position.set(leftX, (beamY + 0.7) / 2, 0);
-  leftPillar.castShadow = true;
-  group.add(leftPillar);
-  const leftPlinth = new THREE.Mesh(plinthGeo, plinthMat);
-  leftPlinth.position.set(leftX, 0.325, 0);
-  group.add(leftPlinth);
-
-  const rightPillar = new THREE.Mesh(pillarGeo, steelMat);
-  rightPillar.position.set(rightX, (beamY + 0.7) / 2, 0);
-  rightPillar.castShadow = true;
-  group.add(rightPillar);
-  const rightPlinth = new THREE.Mesh(plinthGeo, plinthMat);
-  rightPlinth.position.set(rightX, 0.325, 0);
-  group.add(rightPlinth);
-
+  const pillarGeo = new THREE.CylinderGeometry(0.24, 0.29, beamY + 0.7, 14);
+  const plinthGeo = new THREE.CylinderGeometry(0.38, 0.45, 0.65, 14);
+  const flangeGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.12, 14);
   const beamGeo = new THREE.BoxGeometry(spanWidth + 0.8, 0.34, 0.36);
-  const upperBeam = new THREE.Mesh(beamGeo, steelMat);
-  upperBeam.position.set(centerX, beamY + 0.55, 0);
-  upperBeam.castShadow = true;
-  group.add(upperBeam);
-
-  const lowerBeam = new THREE.Mesh(beamGeo, steelMat);
-  lowerBeam.position.set(centerX, beamY - 0.35, 0);
-  lowerBeam.castShadow = true;
-  group.add(lowerBeam);
-
-  // Diagonal structural truss web members between upper and lower chords
   const webGeo = new THREE.BoxGeometry(0.11, 1.02, 0.14);
+
+  const steelParts: THREE.BufferGeometry[] = [];
+  const plinthParts: THREE.BufferGeometry[] = [];
+  const pushGeo = (
+    dst: THREE.BufferGeometry[],
+    src: THREE.BufferGeometry,
+    x: number,
+    y: number,
+    z: number,
+    rz = 0,
+  ) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    if (rz) g.rotateZ(rz);
+    g.translate(x, y, z);
+    dst.push(g);
+  };
+
+  pushGeo(steelParts, pillarGeo, leftX, (beamY + 0.7) / 2, 0);
+  pushGeo(plinthParts, plinthGeo, leftX, 0.325, 0);
+  pushGeo(steelParts, flangeGeo, leftX, 0.68, 0);
+
+  pushGeo(steelParts, pillarGeo, rightX, (beamY + 0.7) / 2, 0);
+  pushGeo(plinthParts, plinthGeo, rightX, 0.325, 0);
+  pushGeo(steelParts, flangeGeo, rightX, 0.68, 0);
+
+  pushGeo(steelParts, beamGeo, centerX, beamY + 0.55, 0);
+  pushGeo(steelParts, beamGeo, centerX, beamY - 0.35, 0);
+
   for (let wx = leftX + 0.9; wx <= rightX - 0.9; wx += 1.6) {
-    const web = new THREE.Mesh(webGeo, steelMat);
-    web.position.set(wx, beamY + 0.1, 0);
-    web.rotation.z = Math.round(wx) % 2 === 0 ? 0.48 : -0.48;
-    group.add(web);
+    pushGeo(steelParts, webGeo, wx, beamY + 0.1, 0, Math.round(wx) % 2 === 0 ? 0.48 : -0.48);
+  }
+
+  pillarGeo.dispose();
+  plinthGeo.dispose();
+  flangeGeo.dispose();
+  beamGeo.dispose();
+  webGeo.dispose();
+
+  const mergedSteelGeo = mergeGeometries(steelParts, false);
+  steelParts.forEach((g) => g.dispose());
+  if (mergedSteelGeo) {
+    const steelMesh = new THREE.Mesh(mergedSteelGeo, steelMat);
+    steelMesh.castShadow = true;
+    group.add(steelMesh);
+  }
+
+  const mergedPlinthGeo = mergeGeometries(plinthParts, false);
+  plinthParts.forEach((g) => g.dispose());
+  if (mergedPlinthGeo) {
+    group.add(new THREE.Mesh(mergedPlinthGeo, plinthMat));
   }
 
   const signTex = textures.gantrySigns[signIndex % textures.gantrySigns.length];
@@ -536,26 +557,81 @@ export function createGantryStructure(
   return group;
 }
 
-export function createStreetLamp(): { group: THREE.Group; bulbMat: THREE.MeshStandardMaterial } {
-  const group = new THREE.Group();
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x828c99, metalness: 0.78, roughness: 0.34, envMapIntensity: 0.55 });
+export function createStreetLampGeos(): {
+  poleGeo: THREE.BufferGeometry;
+  poleMat: THREE.MeshStandardMaterial;
+  bulbGeo: THREE.BufferGeometry;
+  bulbMat: THREE.MeshStandardMaterial;
+} {
+  const poleParts: THREE.BufferGeometry[] = [];
+  const pushTintedPart = (raw: THREE.BufferGeometry, hex: number) => {
+    const g = raw.index ? raw.toNonIndexed() : raw;
+    if (g !== raw) raw.dispose();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    const c = new THREE.Color(hex);
+    const count = g.attributes.position.count;
+    const cols = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      cols[i * 3] = c.r;
+      cols[i * 3 + 1] = c.g;
+      cols[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    poleParts.push(g);
+  };
 
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 8.2, 8), poleMat);
-  pole.position.y = 4.1;
-  pole.castShadow = true;
-  group.add(pole);
+  const baseFlange = new THREE.CylinderGeometry(0.18, 0.22, 0.42, 10);
+  baseFlange.translate(0, 0.21, 0);
+  pushTintedPart(baseFlange, 0x334155);
+
+  const pole = new THREE.CylinderGeometry(0.078, 0.135, 8.2, 10);
+  pole.translate(0, 4.1, 0);
+  pushTintedPart(pole, 0x828c99);
+
+  const collar = new THREE.CylinderGeometry(0.105, 0.115, 0.22, 10);
+  collar.translate(0, 7.9, 0);
+  pushTintedPart(collar, 0x334155);
 
   const armCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 8.1, 0),
-    new THREE.Vector3(0.8, 8.75, 0),
-    new THREE.Vector3(2.2, 8.9, 0),
+    new THREE.Vector3(0, 7.95, 0),
+    new THREE.Vector3(0.32, 8.55, 0),
+    new THREE.Vector3(1.15, 8.88, 0),
+    new THREE.Vector3(2.2, 8.92, 0),
   ]);
-  const arm = new THREE.Mesh(new THREE.TubeGeometry(armCurve, 8, 0.065, 6, false), poleMat);
-  group.add(arm);
+  const arm = new THREE.TubeGeometry(armCurve, 10, 0.062, 8, false);
+  pushTintedPart(arm, 0x828c99);
 
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.14, 0.34), poleMat);
-  head.position.set(2.35, 8.9, 0);
-  group.add(head);
+  const headShape = new THREE.Shape();
+  headShape.moveTo(-0.4, -0.05);
+  headShape.lineTo(0.42, -0.05);
+  headShape.quadraticCurveTo(0.48, 0.06, 0.32, 0.1);
+  headShape.lineTo(-0.34, 0.08);
+  headShape.closePath();
+  const head = new THREE.ExtrudeGeometry(headShape, {
+    depth: 0.34,
+    curveSegments: 6,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.02,
+    bevelSegments: 2,
+  });
+  head.translate(2.38, 8.9, -0.17);
+  pushTintedPart(head, 0x828c99);
+
+  const poleGeo = mergeGeometries(poleParts, false) ?? new THREE.CylinderGeometry(0.08, 0.14, 8.2, 10);
+  poleParts.forEach((g) => g.dispose());
+
+  const poleMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    metalness: 0.74,
+    roughness: 0.36,
+    envMapIntensity: 0.5,
+  });
+
+  const bulbGeo = new THREE.PlaneGeometry(0.68, 0.26);
+  bulbGeo.rotateX(Math.PI / 2);
+  bulbGeo.translate(2.38, 8.83, 0);
 
   const bulbMat = new THREE.MeshStandardMaterial({
     color: 0xfff3d6,
@@ -563,10 +639,14 @@ export function createStreetLamp(): { group: THREE.Group; bulbMat: THREE.MeshSta
     emissiveIntensity: 0.0,
     roughness: 0.2,
   });
-  const bulb = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.24), bulbMat);
-  bulb.rotation.x = Math.PI / 2;
-  bulb.position.set(2.35, 8.82, 0);
-  group.add(bulb);
 
+  return { poleGeo, poleMat, bulbGeo, bulbMat };
+}
+
+export function createStreetLamp(): { group: THREE.Group; bulbMat: THREE.MeshStandardMaterial } {
+  const { poleGeo, poleMat, bulbGeo, bulbMat } = createStreetLampGeos();
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(poleGeo, poleMat));
+  group.add(new THREE.Mesh(bulbGeo, bulbMat));
   return { group, bulbMat };
 }

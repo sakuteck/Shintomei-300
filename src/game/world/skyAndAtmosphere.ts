@@ -41,7 +41,7 @@ export class AtmosphereSystem {
   private rainLines: THREE.LineSegments;
   private rainMat: THREE.LineBasicMaterial;
   private rainPositions: Float32Array;
-  private readonly rainCount = 1100;
+  private readonly rainCount = 750;
 
   private tunnelLights: THREE.PointLight[] = [];
   private lampLights: THREE.PointLight[] = [];
@@ -63,10 +63,10 @@ export class AtmosphereSystem {
 
   private static createFujiStratovolcanoGeo(): THREE.BufferGeometry {
     const radialSegs = 96;
-    const rings = 34;
-    const baseRadius = 370;
-    const rimRadius = 31;
-    const peakHeight = 228;
+    const rings = 36;
+    const baseRadius = 385;
+    const rimRadius = 30.5;
+    const peakHeight = 230;
 
     const positions: number[] = [];
     const fujiData: number[] = [];
@@ -74,19 +74,20 @@ export class AtmosphereSystem {
 
     for (let r = 0; r <= rings; r++) {
       const t = r / rings;
-      // Last 2 rings dip gently into the summit caldera rim & bowl
-      const isCaldera = t > 0.94;
-      const u = Math.min(1, t / 0.94);
+      // Outer rings dip gently into the summit caldera bowl & inner crater rim
+      const isCaldera = t > 0.935;
+      const u = Math.min(1, t / 0.935);
 
-      // Authentic catenary concave Fujisan profile: gentle sweeping skirt rising to steep summit cone
+      // Authentic catenary concave Fujisan profile with gently flared Ashitaka/Susono skirt apron
       const radialFrac = isCaldera
-        ? THREE.MathUtils.lerp(rimRadius / baseRadius, 0.015, (t - 0.94) / 0.06)
-        : THREE.MathUtils.lerp(1.0, rimRadius / baseRadius, Math.pow(u, 0.86));
+        ? THREE.MathUtils.lerp(rimRadius / baseRadius, 0.012, (t - 0.935) / 0.065)
+        : THREE.MathUtils.lerp(1.0, rimRadius / baseRadius, Math.pow(u, 0.855));
 
       const baseSlopeH =
-        peakHeight * (Math.exp(-2.85 * Math.pow(1 - u, 1.38)) - Math.exp(-2.85)) / (1 - Math.exp(-2.85));
+        (peakHeight * (Math.exp(-2.88 * Math.pow(1 - u, 1.38)) - Math.exp(-2.88))) /
+        (1 - Math.exp(-2.88));
       const baseY = isCaldera
-        ? peakHeight - ((t - 0.94) / 0.06) * 14.0
+        ? peakHeight - Math.pow((t - 0.935) / 0.065, 1.15) * 15.0
         : baseSlopeH;
 
       for (let s = 0; s <= radialSegs; s++) {
@@ -94,14 +95,31 @@ export class AtmosphereSystem {
         const cosA = Math.cos(ang);
         const sinA = Math.sin(ang);
 
-        // Radial volcanic erosion ridges & deep gullies (Osawa Kuzure on WNW / steep ribs down Gotemba)
+        // Multi-frequency radial volcanic erosion ridges & deep gullies (Osawa Kuzure + Yoshida ribs)
         const gullyWave =
-          Math.sin(ang * 11.0 + u * 1.1) * 0.48 +
-          Math.cos(ang * 19.0 - u * 0.85) * 0.34 +
-          Math.sin(ang * 31.0 + 0.7) * 0.18;
-        const gullyEnv = Math.sin(u * Math.PI) * (0.45 + 0.55 * u);
-        const osawaGorge = Math.exp(-Math.pow((ang - Math.PI * 0.78) * 5.2, 2)) * Math.sin(u * Math.PI) * 1.4;
-        const radialMod = 1.0 + (gullyWave * 0.048 * gullyEnv) - osawaGorge * 0.06;
+          Math.sin(ang * 11.0 + u * 1.15) * 0.44 +
+          Math.cos(ang * 19.0 - u * 0.9) * 0.32 +
+          Math.sin(ang * 31.0 + 0.7 + u * 0.4) * 0.16 +
+          Math.cos(ang * 47.0 - u * 0.35) * 0.08;
+        const gullyEnv = Math.sin(u * Math.PI) * (0.42 + 0.58 * u);
+        const osawaGorge =
+          Math.exp(-Math.pow((ang - Math.PI * 0.78) * 5.2, 2)) *
+          Math.sin(u * Math.PI) *
+          1.55;
+        const yoshidaGully =
+          Math.exp(-Math.pow((ang - 2.05) * 6.5, 2)) *
+          Math.sin(u * Math.PI) *
+          0.95;
+        const radialMod =
+          1.0 +
+          gullyWave * 0.052 * gullyEnv -
+          (osawaGorge + yoshidaGully * 0.55) * 0.058;
+
+        // Subtle Susono / Ashitaka foothill ridges blending into the base plain
+        const skirtMask = Math.pow(Math.max(0, 1 - u / 0.28), 1.6);
+        const foothillWave =
+          (Math.sin(ang * 3.0 + 0.5) * 6.5 + Math.cos(ang * 5.0 - 0.4) * 4.2) *
+          skirtMask;
 
         // Iconic Hoei-zan flank shoulder & secondary crater on the right-front (+X, +Z) side facing Tomei
         const hoeiAngDist = Math.atan2(Math.sin(ang - 0.55), Math.cos(ang - 0.55));
@@ -111,17 +129,24 @@ export class AtmosphereSystem {
         const hoeiCraterPit = hoeiAngMask * Math.exp(-Math.pow((u - 0.52) * 14.0, 2));
 
         // Kengamine summit crest asymmetry (slightly higher peak on left rim)
-        const summitAsym = (u > 0.78 ? (u - 0.78) / 0.22 : 0) * Math.cos(ang - Math.PI * 0.75) * 5.5;
+        const summitAsym =
+          (u > 0.76 ? (u - 0.76) / 0.24 : 0) * Math.cos(ang - Math.PI * 0.75) * 5.8;
 
         const rWorld = baseRadius * radialFrac * radialMod + hoeiBulge * 26.0;
         const x = cosA * rWorld;
         const z = sinA * rWorld;
-        const y = baseY + summitAsym + hoeiBulge * 16.0 - hoeiCraterPit * 11.0 + gullyWave * 3.4 * gullyEnv;
+        const y =
+          baseY +
+          summitAsym +
+          hoeiBulge * 16.5 -
+          hoeiCraterPit * 11.5 +
+          gullyWave * 3.6 * gullyEnv +
+          foothillWave;
 
         positions.push(x, y, z);
         fujiData.push(
           isCaldera ? 1.0 : u,
-          gullyWave - osawaGorge * 0.7,
+          gullyWave - osawaGorge * 0.72 - yoshidaGully * 0.3,
           THREE.MathUtils.clamp(hoeiBulge * 1.3 + hoeiCraterPit * 1.8, 0, 1),
         );
       }
@@ -197,16 +222,22 @@ export class AtmosphereSystem {
             u.y
           );
         }
-        float fbm4(vec2 p) {
+        float fbm3(vec2 p) {
           float v = 0.0;
           float a = 0.5;
           mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-          for (int i = 0; i < 4; i++) {
+          for (int i = 0; i < 3; i++) {
             v += a * noise(p);
             p = rot * p * 2.05;
             a *= 0.5;
           }
           return v;
+        }
+        float fbm2(vec2 p) {
+          float v = 0.5 * noise(p);
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          p = rot * p * 2.05;
+          return v + 0.25 * noise(p);
         }
 
         void main() {
@@ -237,17 +268,16 @@ export class AtmosphereSystem {
           if (dir.y > 0.02 && uCloudOpacity > 0.01) {
             vec2 cloudUv = dir.xz / (dir.y + 0.14) * 1.18 + vec2(uTime * 0.0085, uTime * 0.0032);
             if (uUltraDetail > 0.5) {
-              float baseCloud = fbm4(cloudUv * 1.9);
-              float detailCloud = fbm4(cloudUv * 4.6 + vec2(3.1, 1.7));
-              float wispy = fbm4(cloudUv * 7.8 - vec2(uTime * 0.004, 2.4));
-              float density = mix(baseCloud, detailCloud, 0.38) + wispy * 0.08 + uRainAmount * 0.18;
-              float cloudMask = smoothstep(0.45 - uRainAmount * 0.1, 0.82, density) * smoothstep(0.02, 0.24, dir.y);
-              float sunRim = smoothstep(0.40, 0.76, density) * (0.35 + 0.65 * pow(sunAmt, 2.6));
-              float silverEdge = smoothstep(0.46, 0.58, density) * smoothstep(0.76, 0.54, density) * pow(sunAmt, 4.0);
-              vec3 cloudBase = mix(uHorizonColor * 0.7, vec3(0.26, 0.31, 0.38), uRainAmount * 0.72);
-              vec3 cloudLit = mix(vec3(0.97), uSunColor * 1.2, 0.52);
-              vec3 cloudCol = mix(cloudBase, cloudLit, clamp(sunRim * (1.0 - uRainAmount * 0.55) + 0.24, 0.0, 1.0));
-              cloudCol += uSunColor * silverEdge * 0.35 * (1.0 - uRainAmount * 0.75);
+              float baseCloud = fbm3(cloudUv * 1.9);
+              float detailCloud = fbm2(cloudUv * 4.8 + vec2(3.1, 1.7));
+              float density = mix(baseCloud, detailCloud, 0.42) + uRainAmount * 0.18;
+              float cloudMask = smoothstep(0.41 - uRainAmount * 0.1, 0.77, density) * smoothstep(0.02, 0.24, dir.y);
+              float sunRim = smoothstep(0.36, 0.72, density) * (0.35 + 0.65 * pow(sunAmt, 2.4));
+              float silverEdge = smoothstep(0.42, 0.54, density) * smoothstep(0.76, 0.50, density) * pow(sunAmt, 3.6);
+              vec3 cloudBase = mix(uHorizonColor * 0.64, vec3(0.24, 0.29, 0.36), uRainAmount * 0.72);
+              vec3 cloudLit = mix(vec3(0.985), uSunColor * 1.24, 0.52);
+              vec3 cloudCol = mix(cloudBase, cloudLit, clamp(sunRim * (1.0 - uRainAmount * 0.55) + 0.26, 0.0, 1.0));
+              cloudCol += uSunColor * silverEdge * 0.44 * (1.0 - uRainAmount * 0.75);
               col = mix(col, cloudCol, cloudMask * clamp(uCloudOpacity + uRainAmount * 0.35, 0.0, 0.88));
             } else {
               float n = noise(cloudUv * 2.2) * 0.6 + noise(cloudUv * 5.0) * 0.4;
@@ -260,7 +290,7 @@ export class AtmosphereSystem {
           if (uStarIntensity > 0.01 && dir.y > 0.04) {
             if (uUltraDetail > 0.5) {
               float mwBand = exp(-pow((dir.x * 0.75 + dir.z * 0.65 - 0.15) * 3.8, 2.0));
-              float mwNoise = fbm4(dir.xz * 4.2 + dir.y * 2.0);
+              float mwNoise = fbm3(dir.xz * 4.2 + dir.y * 2.0);
               col += vec3(0.14, 0.19, 0.32) * mwBand * mwNoise * uStarIntensity * smoothstep(0.06, 0.45, dir.y);
 
               vec2 starUv1 = floor(dir.xz / (dir.y + 0.35) * 160.0);
@@ -406,36 +436,46 @@ export class AtmosphereSystem {
           float gully = vFujiData.y;
           float hoei = vFujiData.z;
 
+          float ang = atan(vLocalPos.z, vLocalPos.x);
           float grain = fNoise(vLocalPos.xz * 0.075) * 0.6 + fNoise(vLocalPos.xz * 0.22) * 0.4;
-          float fineStreak = fNoise(vec2(atan(vLocalPos.z, vLocalPos.x) * 26.0, h * 12.0));
+          float fineStreak = fNoise(vec2(ang * 26.0, h * 12.0));
+
+          // Perceptual volcanic rib normal perturbation: chiseled sunlit ridges vs cool shaded snow valleys
+          float ridgeDeriv =
+            cos(ang * 19.0 - h * 0.9) * 0.45 +
+            cos(ang * 31.0 + 0.7 + h * 0.4) * 0.35 -
+            sin(ang * 47.0 - h * 0.35) * 0.24;
+          vec3 tangXZ = normalize(vec3(-vLocalPos.z, 0.0, vLocalPos.x) + vec3(1e-5, 0.0, 0.0));
+          float reliefWeight = sin(h * 3.14159) * (0.28 + 0.26 * (1.0 - smoothstep(0.6, 0.95, h)));
+          N = normalize(N + tangXZ * (ridgeDeriv * reliefWeight));
 
           // Foothill Aokigahara forest -> volcanic basalt scoria -> Hoei reddish tuff
           vec3 forestCol = vec3(0.10, 0.17, 0.13);
-          vec3 midSlopeCol = mix(vec3(0.18, 0.22, 0.29), vec3(0.27, 0.30, 0.39), grain);
+          vec3 midSlopeCol = mix(vec3(0.17, 0.21, 0.28), vec3(0.28, 0.31, 0.40), grain);
           vec3 hoeiOchre = vec3(0.36, 0.24, 0.22);
           vec3 rockBase = mix(forestCol, midSlopeCol, smoothstep(0.10, 0.34, h));
           rockBase = mix(rockBase, hoeiOchre, hoei * 0.58 * (1.0 - smoothstep(0.68, 0.85, h)));
 
           // Yukishiro radial valley snow fingers descending further in gullies than dark lava ribs
-          float snowThreshold = 0.58 + gully * 0.14 + (grain - 0.5) * 0.10 + (fineStreak - 0.5) * 0.11;
-          float snowMask = smoothstep(snowThreshold - 0.06, snowThreshold + 0.07, h);
+          float snowThreshold = 0.57 + gully * 0.145 + (grain - 0.5) * 0.10 + (fineStreak - 0.5) * 0.11;
+          float snowMask = smoothstep(snowThreshold - 0.05, snowThreshold + 0.06, h);
           snowMask *= (1.0 - hoei * 0.52 * (1.0 - smoothstep(0.64, 0.78, h)));
-          vec3 snowShade = mix(vec3(0.66, 0.74, 0.86), vec3(0.96, 0.97, 0.99), smoothstep(0.62, 0.92, h));
+          vec3 snowShade = mix(vec3(0.63, 0.73, 0.88), vec3(0.98, 0.985, 1.0), smoothstep(0.62, 0.92, h));
 
           vec3 albedo = mix(rockBase, snowShade, snowMask);
 
           // Sun + Sky Hemisphere + Aka-Fuji sunset alpenglow
           float sunDiff = max(dot(N, L), 0.0);
           float wrapSun = max(dot(N, L) * 0.65 + 0.35, 0.0);
-          vec3 skyFill = mix(uHorizonColor, uZenithColor, 0.42) * (0.28 + 0.18 * max(N.y, 0.0));
-          vec3 litColor = albedo * (skyFill + uSunColor * (0.72 * sunDiff + 0.26 * wrapSun));
+          vec3 skyFill = mix(uHorizonColor, uZenithColor, 0.46) * (0.27 + 0.20 * max(N.y, 0.0));
+          vec3 litColor = albedo * (skyFill + uSunColor * (0.78 * sunDiff + 0.24 * wrapSun));
 
           // Low-angle sunset alpenglow on upper snow cap
           float sunsetFactor = clamp(1.0 - abs(L.y - 0.12) * 3.5, 0.0, 1.0);
-          litColor += uSunColor * snowMask * sunDiff * sunsetFactor * 0.35 * (1.0 - uRainAmount * 0.8);
+          litColor += uSunColor * snowMask * sunDiff * sunsetFactor * 0.36 * (1.0 - uRainAmount * 0.8);
 
           // Aerial perspective: foothills softly melt into distant horizon haze without hard border
-          float aerialHaze = mix(0.76, 0.20, pow(h, 0.65)) + uRainAmount * 0.28;
+          float aerialHaze = mix(0.74, 0.18, pow(h, 0.65)) + uRainAmount * 0.28;
           vec3 finalCol = mix(litColor, uHorizonColor * (0.94 + 0.08 * sunDiff), clamp(aerialHaze, 0.0, 0.92));
 
           float baseFade = smoothstep(0.0, 0.11, h);
@@ -665,6 +705,11 @@ export class AtmosphereSystem {
     this.fujiMaterial.uniforms.uOpacity.value = weatherParams.fujiOpacity;
     this.fujiMesh.visible = weatherParams.fujiOpacity > 0.02;
 
+    const pDx = roadCenterDX(playerS);
+    const pLenXZ = Math.hypot(pDx, 1);
+    const playerWorldX = curX + (1 / pLenXZ) * playerLaneOffset;
+    const playerWorldZ = -playerS + (pDx / pLenXZ) * playerLaneOffset;
+
     if (weatherParams.rainAmount > 0.02 && !isTunnelAt(playerS)) {
       this.rainLines.visible = true;
       const torrential = Math.max(0, weatherParams.rainAmount - 0.85);
@@ -673,9 +718,9 @@ export class AtmosphereSystem {
         weatherParams.rainAmount * (useParticles ? 0.64 : 0.52) + torrential * 0.22,
       );
       this.rainLines.position.set(
-        roadCenterX(playerS) + playerLaneOffset,
+        playerWorldX,
         getSurfaceElevationAt(playerS, playerLaneOffset),
-        -playerS,
+        playerWorldZ,
       );
       this.rainLines.rotation.y = poseYaw;
 
@@ -743,9 +788,9 @@ export class AtmosphereSystem {
       this.windLines.visible = true;
       this.windMat.opacity = Math.max(windAlpha * 0.3, crosswindAbs * 0.26);
       this.windLines.position.set(
-        roadCenterX(playerS) + playerLaneOffset,
+        playerWorldX,
         getSurfaceElevationAt(playerS, playerLaneOffset),
-        -playerS,
+        playerWorldZ,
       );
       this.windLines.rotation.order = 'YXZ';
       this.windLines.rotation.set(posePitch, poseYaw, 0);
@@ -779,9 +824,9 @@ export class AtmosphereSystem {
       this.sprayPoints.visible = true;
       this.sprayMat.size = 0.42 + Math.max(0, weatherParams.rainAmount - 1.0) * 0.16;
       this.sprayMat.opacity = Math.min(0.56, weatherParams.rainAmount * Math.min(1, playerSpeedMs / 55) * 0.48);
-      const carX = roadCenterX(playerS) + playerLaneOffset;
+      const carX = playerWorldX;
       const carY = getSurfaceElevationAt(playerS, playerLaneOffset);
-      const carZ = -playerS;
+      const carZ = playerWorldZ;
       const cosY = Math.cos(poseYaw);
       const sinY = Math.sin(poseYaw);
       const posAttr = this.sprayPoints.geometry.attributes.position as THREE.BufferAttribute;
@@ -820,9 +865,9 @@ export class AtmosphereSystem {
     if (mistActive) {
       this.gpuMistPoints.visible = true;
       this.gpuMistPoints.position.set(
-        roadCenterX(playerS) + playerLaneOffset,
+        playerWorldX,
         getSurfaceElevationAt(playerS, playerLaneOffset),
-        -playerS,
+        playerWorldZ,
       );
       this.gpuMistPoints.rotation.y = -Math.atan2(roadCenterDX(playerS), 1);
       this.gpuMistMat.uniforms.uTime.value = elapsedTime;

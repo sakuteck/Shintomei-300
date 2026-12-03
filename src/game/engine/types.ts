@@ -78,6 +78,11 @@ export interface IcLocalRuntimeState {
   milestone: RouteMilestone;
   worldS: number;
   startS: number;
+  heading: number;
+  turnedSigS: number | null;
+  crossOffsetM: number;
+  crossDir: -1 | 0 | 1;
+  lastPromptSigS: number;
 }
 
 export interface PhysicsFrameResult {

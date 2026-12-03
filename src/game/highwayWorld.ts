@@ -36,6 +36,8 @@ export {
   getActiveIcLocal,
   getIcLocalStartS,
   getIcLocalEndS,
+  getIcLocalSignalInfo,
+  isIcLocalCurbGap,
   roadCenterX,
   roadCenterDX,
   roadElevationY,
@@ -201,7 +203,8 @@ export class HighwayWorld {
       this.scenery.localPoleMesh.visible = true;
       for (const hm of this.scenery.localBuildingMeshes) hm.visible = true;
       for (const g of this.scenery.gantries) g.group.visible = false;
-      for (const lamp of this.scenery.lamps) lamp.group.visible = false;
+      this.scenery.lampPoleMesh.visible = false;
+      this.scenery.lampBulbMesh.visible = false;
     } else {
       setActiveIcLocalState(null, null);
       this.scenery.roadMaterial.map = this.textures.roadAlbedo;
@@ -326,8 +329,9 @@ export class HighwayWorld {
     this.scenery.roadShaderUniforms.uUltraRoadFx.value = useRoadPuddles ? 1.0 : 0.0;
     this.scenery.terrainShaderUniforms.uUltraTerrainFx.value = useSkyTerrain && !this.isSoftwareGl ? 1.0 : 0.0;
 
-    if (useRoadPuddles) {
-      this.scenery.roadMaterial.clearcoat = Math.max(0.03, Math.min(0.96, weatherParams.rainAmount * 0.96));
+    const isRoadWet = useRoadPuddles && weatherParams.rainAmount > 0.04;
+    if (isRoadWet) {
+      this.scenery.roadMaterial.clearcoat = Math.min(0.96, weatherParams.rainAmount * 0.96);
       this.scenery.roadMaterial.clearcoatRoughness = THREE.MathUtils.lerp(0.28, 0.07, weatherParams.rainAmount);
       this.scenery.roadMaterial.roughness = THREE.MathUtils.lerp(
         weatherParams.asphaltRoughness,
@@ -341,7 +345,7 @@ export class HighwayWorld {
       );
       this.scenery.guardrailMat.envMapIntensity = 0.65 + weatherParams.rainAmount * 0.48;
     } else {
-      this.scenery.roadMaterial.clearcoat = this.isSoftwareGl ? 0 : 0.02;
+      this.scenery.roadMaterial.clearcoat = 0.0;
       this.scenery.roadMaterial.roughness = weatherParams.asphaltRoughness;
       this.scenery.roadMaterial.envMapIntensity = weatherParams.asphaltEnvIntensity;
       this.scenery.guardrailMat.envMapIntensity = 0.35;
@@ -355,9 +359,7 @@ export class HighwayWorld {
     this.scenery.catsEyeMat.emissiveIntensity = 0.45 + reflectorGlow * (fx.bloom ? 1.95 : 0.95);
     this.scenery.delMat.emissiveIntensity = 0.35 + reflectorGlow * (fx.bloom ? 1.55 : 0.8);
 
-    for (const lamp of this.scenery.lamps) {
-      lamp.bulbMat.emissiveIntensity = weatherParams.lampIntensity * (fx.bloom ? 4.2 : 3.0);
-    }
+    this.scenery.lampBulbMat.emissiveIntensity = weatherParams.lampIntensity * (fx.bloom ? 4.2 : 3.0);
 
     this.ledMessageTimer += dt;
     if (this.ledMessageTimer > 6.5 && ledMessages.length > 0) {

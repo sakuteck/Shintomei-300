@@ -9,13 +9,13 @@ export const JCT_RAMP_LOCAL_POINTS: THREE.Vector3[] = [
   new THREE.Vector3(-24.0, 9.5, -82),
   new THREE.Vector3(8.0, 12.8, -108),
   new THREE.Vector3(48.0, 12.6, -138),
-  new THREE.Vector3(86.0, 9.6, -184),
-  new THREE.Vector3(118.0, 5.4, -246),
-  new THREE.Vector3(138.0, 1.8, -320),
-  new THREE.Vector3(147.0, 0.25, -395),
-  new THREE.Vector3(148.0, 0.0, -450),
-  new THREE.Vector3(148.0, 0.0, -488),
-  new THREE.Vector3(148.0, 0.0, -520),
+  new THREE.Vector3(92.0, 9.6, -184),
+  new THREE.Vector3(134.0, 5.4, -238),
+  new THREE.Vector3(172.0, 1.8, -288),
+  new THREE.Vector3(204.0, 0.25, -332),
+  new THREE.Vector3(232.0, 0.0, -370.5),
+  new THREE.Vector3(255.5, 0.0, -402.8),
+  new THREE.Vector3(279.0, 0.0, -435.2),
 ];
 
 export function createJctRampCurve(): THREE.CatmullRomCurve3 {
@@ -197,11 +197,28 @@ function addViaductChevronSigns(
   }
 }
 
+const _pierClearCurve = createJctRampCurve();
+const _pierClearSamples: THREE.Vector3[] = Array.from({ length: 28 }, (_, idx) =>
+  _pierClearCurve.getPointAt(idx / 27),
+);
+const _pierEndPt = _pierClearCurve.getPointAt(1.0);
+const _pierEndTan = _pierClearCurve.getTangentAt(1.0).normalize();
+const _pierEndRight = new THREE.Vector3().crossVectors(_pierEndTan, new THREE.Vector3(0, 1, 0)).normalize();
+
 function isPierClearOfRoadways(x: number, z: number): boolean {
-  // Strictly clear of mainline E1A carriageway (-13.5..+28.5)
-  if (x > -13.5 && x < 28.5) return false;
-  // Strictly clear of Tier 1 touchdown / continuing JCT expressway corridor (132..180 for z < -405)
-  if (z < -405 && x > 132 && x < 180) return false;
+  // Strictly clear of mainline E1A carriageway (-14.5..+29.5)
+  if (x > -14.5 && x < 29.5) return false;
+  // Clear of Tier 1 ramp viaduct
+  for (let i = 0; i < _pierClearSamples.length; i++) {
+    const sp = _pierClearSamples[i];
+    if (Math.hypot(x - sp.x, z - sp.z) < 12.5) return false;
+  }
+  // Strictly clear of angled continuing JCT expressway corridor
+  const dx = x - _pierEndPt.x;
+  const dz = z - _pierEndPt.z;
+  const along = dx * _pierEndTan.x + dz * _pierEndTan.z;
+  const across = dx * _pierEndRight.x + dz * _pierEndRight.z;
+  if (along > -25 && across > -14 && across < 30) return false;
   return true;
 }
 
@@ -621,9 +638,15 @@ export function createJctOverpass(
     group.add(joint);
   }
 
-  // Touchdown Abutment Collar & Expansion Seam at Z = -520 (connecting Tier 1 & Tier 4B to preBranchExt)
+  const tier1EndPt = curve.getPointAt(1.0);
+  const tier1EndTan = curve.getTangentAt(1.0).normalize();
+  const tier1EndRight = new THREE.Vector3().crossVectors(tier1EndTan, up).normalize();
+  const tier1EndYaw = Math.atan2(-tier1EndTan.x, -tier1EndTan.z);
+
+  // Touchdown Abutment Collar & Expansion Seam connecting Tier 1 & Tier 4B to preBranchExt
   const touchdownAbutment = new THREE.Group();
-  touchdownAbutment.position.set(148.0, 0, -520.0);
+  touchdownAbutment.position.copy(tier1EndPt);
+  touchdownAbutment.rotation.y = tier1EndYaw;
   const tdBeam = new THREE.Mesh(new THREE.BoxGeometry(34.6, 2.8, 3.2), darkConcreteMat);
   tdBeam.position.set(7.85, -1.5, 0);
   touchdownAbutment.add(tdBeam);
@@ -748,30 +771,34 @@ export function createJctOverpass(
   }
 
   // === TIER 2: Crossing 4-Lane Divided Trunk Expressway (Y ~ 19.6m over mainline & above Tier 1!) ===
+  // Spans unmistakably Left (-X) and Right (+X/-Z diagonal) away from the mainline
   const trunkCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-235, 8.8, 108),
-    new THREE.Vector3(-126, 16.4, 30),
-    new THREE.Vector3(-10, 19.6, -46),
-    new THREE.Vector3(46, 19.4, -84),
-    new THREE.Vector3(118, 16.4, -128),
-    new THREE.Vector3(238, 9.4, -198),
+    new THREE.Vector3(-420, 6.2, -16),
+    new THREE.Vector3(-250, 12.8, -32),
+    new THREE.Vector3(-115, 17.8, -44),
+    new THREE.Vector3(-8, 19.6, -54),
+    new THREE.Vector3(56, 19.2, -72),
+    new THREE.Vector3(145, 15.2, -116),
+    new THREE.Vector3(255, 9.2, -182),
+    new THREE.Vector3(410, 4.8, -285),
   ]);
   buildAuxiliaryViaductDeck(
     group,
     trunkCurve,
-    84,
+    96,
     8.2,
     true,
     [
-      { t: 0.12, capWidth: 14.5 },
-      { t: 0.28, capWidth: 14.5 },
-      { t: 0.68, capWidth: 14.5 },
-      { t: 0.88, capWidth: 14.5 },
+      { t: 0.1, capWidth: 14.5 },
+      { t: 0.25, capWidth: 14.5 },
+      { t: 0.65, capWidth: 14.5 },
+      { t: 0.82, capWidth: 14.5 },
+      { t: 0.94, capWidth: 14.5 },
     ],
     sharedMats,
   );
   // Straddle bent carrying Tier 2 cleanly over mainline E1A without piers touching traffic lanes!
-  addStraddlePortalBent(group, 8.0, -54, 19.6, 41.0, 0.54, concreteMat, darkConcreteMat, girderMat);
+  addStraddlePortalBent(group, 8.0, -58.5, 19.6, 41.0, 0.28, concreteMat, darkConcreteMat, girderMat);
 
   // Overhead trunk gantry spanning the crossing 4-lane expressway
   const trunkGantryPt = trunkCurve.getPointAt(0.42);
@@ -802,43 +829,45 @@ export function createJctOverpass(
   group.add(trunkGantry);
 
   if (variant === '4way') {
-    // === TIER 3 (4-Way Cross JCT Only): Sweeping Directional Flyover (4th directional leg) ===
+    // === TIER 3 (4-Way Cross JCT Only): Sweeping Directional Flyover extending out as the 4th diagonal direction ===
     const upperFlyoverCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(205, 10.8, -158),
-      new THREE.Vector3(124, 19.6, -62),
-      new THREE.Vector3(8, 24.4, -12),
-      new THREE.Vector3(-92, 19.2, -38),
-      new THREE.Vector3(-162, 10.6, -110),
-      new THREE.Vector3(-198, 2.8, -204),
-      new THREE.Vector3(-212, 0.2, -276),
+      new THREE.Vector3(240, 9.8, -172),
+      new THREE.Vector3(135, 19.6, -78),
+      new THREE.Vector3(8, 24.4, -14),
+      new THREE.Vector3(-108, 19.2, -52),
+      new THREE.Vector3(-196, 10.6, -148),
+      new THREE.Vector3(-258, 4.2, -234),
+      new THREE.Vector3(-316, 1.2, -314),
+      new THREE.Vector3(-374, 0.2, -394),
     ]);
     buildAuxiliaryViaductDeck(
       group,
       upperFlyoverCurve,
-      82,
-      4.0,
+      96,
+      4.2,
       false,
       [
-        { t: 0.14, capWidth: 7.4 },
-        { t: 0.50, capWidth: 7.4 },
-        { t: 0.72, capWidth: 7.4 },
-        { t: 0.88, capWidth: 7.4 },
+        { t: 0.12, capWidth: 7.4 },
+        { t: 0.48, capWidth: 7.4 },
+        { t: 0.68, capWidth: 7.4 },
+        { t: 0.84, capWidth: 7.4 },
+        { t: 0.96, capWidth: 7.4 },
       ],
       sharedMats,
     );
-    addStraddlePortalBent(group, 8.0, -12, 24.4, 39.0, 0.20, concreteMat, darkConcreteMat, girderMat);
-    addViaductChevronSigns(group, upperFlyoverCurve, 0.30, 0.68, 6, -1, 4.1);
+    addStraddlePortalBent(group, 8.0, -14, 24.4, 39.0, 0.20, concreteMat, darkConcreteMat, girderMat);
+    addViaductChevronSigns(group, upperFlyoverCurve, 0.28, 0.65, 6, -1, 4.3);
   }
 
-  // === TIER 4B: Oncoming Branch Expressway Return Ramp (aligns flush with oncoming lanes at X = 164.325, Z = -520!) ===
+  // === TIER 4B: Oncoming Branch Expressway Return Ramp (aligned flush with angled preBranchExt oncoming deck!) ===
+  const oncEndPt = tier1EndPt.clone().addScaledVector(tier1EndRight, 16.325);
   const oncomingApproachCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(164.325, 0.0, -520),
-    new THREE.Vector3(164.325, 0.0, -470),
-    new THREE.Vector3(164.325, 0.0, -420),
-    new THREE.Vector3(168.0, 2.0, -355),
-    new THREE.Vector3(182.0, 6.8, -285),
-    new THREE.Vector3(204.0, 11.4, -230),
-    new THREE.Vector3(234.0, 9.6, -202),
+    oncEndPt.clone(),
+    oncEndPt.clone().addScaledVector(tier1EndTan, -48),
+    oncEndPt.clone().addScaledVector(tier1EndTan, -96),
+    new THREE.Vector3(226.0, 2.2, -304),
+    new THREE.Vector3(234.0, 6.8, -248),
+    new THREE.Vector3(255.0, 9.2, -182),
   ]);
   buildAuxiliaryViaductDeck(
     group,
@@ -854,17 +883,15 @@ export function createJctOverpass(
     sharedMats,
   );
 
-  // === PRE-BRANCH CONTINUING 6-LANE DIVIDED EXPRESSWAY EXTENSION (Z = -520 -> -1320 at X = 148.0) ===
-  // Visible while approaching or driving across Tier 1 so the JCT visibly continues seamlessly into the horizon!
-  // Hidden automatically at t = 1.0 when highwayWorld's 5,000m drivable expressway takes over from the exact seam at Z = -520!
+  // === PRE-BRANCH CONTINUING 6-LANE DIVIDED EXPRESSWAY EXTENSION (collinear along +36° branch heading!) ===
+  // Built in local space at tier1EndPt rotated by tier1EndYaw so it diverges cleanly without running parallel to mainline.
   const preBranchExt = new THREE.Group();
-  const extStartZ = -520;
-  const extEndZ = -1320;
-  const extLen = extStartZ - extEndZ; // 800m
-  const extMidZ = (extStartZ + extEndZ) * 0.5;
-  const extCenterX = 148.0;
+  preBranchExt.position.copy(tier1EndPt);
+  preBranchExt.rotation.y = tier1EndYaw;
+  const extLen = 850;
+  const extMidZ = -extLen * 0.5;
 
-  // Downbound 3-lane carriageway ([-8.375 .. +7.125] relative to X = 148)
+  // Downbound 3-lane carriageway ([-8.375 .. +7.125])
   const extRepeatV = extLen * 0.05; // 20m per tile matching highwayWorld vCoord
   const downGeo = new THREE.PlaneGeometry(15.5, extLen);
   const downUv = downGeo.attributes.uv as THREE.BufferAttribute;
@@ -873,10 +900,10 @@ export function createJctOverpass(
   }
   const downSlab = new THREE.Mesh(downGeo, highwayAsphaltMat);
   downSlab.rotation.x = -Math.PI / 2;
-  downSlab.position.set(extCenterX - 0.625, 0.005, extMidZ);
+  downSlab.position.set(-0.625, 0.005, extMidZ);
   preBranchExt.add(downSlab);
 
-  // Oncoming 3-lane carriageway ([+8.575 .. +24.075] relative to X = 148)
+  // Oncoming 3-lane carriageway ([+8.575 .. +24.075])
   const oncGeo = new THREE.PlaneGeometry(15.5, extLen);
   const oncUv = oncGeo.attributes.uv as THREE.BufferAttribute;
   for (let i = 0; i < oncUv.count; i++) {
@@ -884,36 +911,36 @@ export function createJctOverpass(
   }
   const oncSlab = new THREE.Mesh(oncGeo, highwayAsphaltMat);
   oncSlab.rotation.x = -Math.PI / 2;
-  oncSlab.position.set(extCenterX + 16.325, 0.005, extMidZ);
+  oncSlab.position.set(16.325, 0.005, extMidZ);
   preBranchExt.add(oncSlab);
 
   // Under-deck concrete viaduct box structure + embankment piers
   const extDeckUnder = new THREE.Mesh(new THREE.BoxGeometry(34.2, 1.35, extLen), concreteMat);
-  extDeckUnder.position.set(extCenterX + 7.85, -0.7, extMidZ);
+  extDeckUnder.position.set(7.85, -0.7, extMidZ);
   preBranchExt.add(extDeckUnder);
 
   // Concrete central median ([+7.125 .. +8.575])
   const extMedian = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.05, extLen), concreteMat);
-  extMedian.position.set(extCenterX + 7.85, 0.525, extMidZ);
+  extMedian.position.set(7.85, 0.525, extMidZ);
   preBranchExt.add(extMedian);
 
   // Outer guardrails
   const extRailL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.85, extLen), parapetMat);
-  extRailL.position.set(extCenterX - 8.55, 0.45, extMidZ);
+  extRailL.position.set(-8.55, 0.45, extMidZ);
   preBranchExt.add(extRailL);
 
   const extRailR = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.85, extLen), parapetMat);
-  extRailR.position.set(extCenterX + 24.25, 0.45, extMidZ);
+  extRailR.position.set(24.25, 0.45, extMidZ);
   preBranchExt.add(extRailR);
 
   // Median dual streetlamps & piers along continuing extension
-  for (let z = -560; z >= -1280; z -= 65) {
+  for (let z = -45; z >= -815; z -= 65) {
     const pier = new THREE.Mesh(new THREE.BoxGeometry(3.2, 18, 3.4), darkConcreteMat);
-    pier.position.set(extCenterX + 7.85, -10.2, z);
+    pier.position.set(7.85, -10.2, z);
     preBranchExt.add(pier);
 
     const lampHolder = new THREE.Group();
-    lampHolder.position.set(extCenterX + 7.85, 0.5, z);
+    lampHolder.position.set(7.85, 0.5, z);
     const pole = new THREE.Mesh(lampPoleGeo, steelMat);
     pole.position.y = 3.1;
     lampHolder.add(pole);
@@ -934,7 +961,7 @@ export function createJctOverpass(
 
   // Overhead green directional gantry ahead on the continuing expressway
   const extGantry = new THREE.Group();
-  extGantry.position.set(extCenterX, 0, -740);
+  extGantry.position.set(0, 0, -240);
   const egPillarGeo = new THREE.CylinderGeometry(0.22, 0.26, 6.8, 8);
   const egL = new THREE.Mesh(egPillarGeo, steelMat);
   egL.position.set(-8.6, 3.4, 0);

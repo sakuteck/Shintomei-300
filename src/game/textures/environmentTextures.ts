@@ -104,12 +104,18 @@ export function createUrbanMansionTexture(maxAnisotropy: number): THREE.CanvasTe
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#c8cdd4';
+  // Clean Japanese pre-cast concrete / porcelain tile manshon base
+  ctx.fillStyle = '#d4d3ce';
   ctx.fillRect(0, 0, w, h);
 
-  ctx.fillStyle = 'rgba(15,23,42,0.12)';
+  // Subtle horizontal ceramic tile courses & floor expansion joints
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.08)';
+  for (let y = 0; y < h; y += 16) {
+    ctx.fillRect(0, y, w, 1);
+  }
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.16)';
   for (let y = 0; y < h; y += 64) {
-    ctx.fillRect(0, y, w, 4);
+    ctx.fillRect(0, y, w, 3);
   }
 
   const floors = 8;
@@ -118,18 +124,44 @@ export function createUrbanMansionTexture(maxAnisotropy: number): THREE.CanvasTe
   const colW = w / bays;
   for (let f = 0; f < floors; f++) {
     const y0 = f * rowH;
+    // Continuous horizontal balcony slab soffit
+    ctx.fillStyle = '#b6b8be';
+    ctx.fillRect(0, y0 + rowH - 22, w, 20);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, y0 + rowH - 23, w, 2);
+
     for (let b = 0; b < bays; b++) {
       const x0 = b * colW;
-      const litSeed = ((f * 13 + b * 7 + 3) % 11) / 11;
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(x0 + 8, y0 + 10, colW - 16, rowH - 22);
-      ctx.fillStyle =
-        litSeed > 0.56 ? '#fde68a' : litSeed > 0.34 ? '#bae6fd' : '#1e293b';
-      ctx.fillRect(x0 + 12, y0 + 13, colW - 24, rowH - 32);
-      ctx.fillStyle = b % 2 === 0 ? '#cbd5e1' : '#94a3b8';
-      ctx.fillRect(x0 + 6, y0 + rowH - 24, colW - 12, 14);
+      // Grouped apartment occupancy rather than random confetti
+      const unitGroup = Math.floor(b / 2) + f * 3;
+      const isWarmRoom = (unitGroup % 7 === 1 || unitGroup % 11 === 4) && f > 0;
+      // Dark bronze/charcoal window frame
       ctx.fillStyle = '#334155';
-      ctx.fillRect(x0 + 6, y0 + rowH - 25, colW - 12, 3);
+      ctx.fillRect(x0 + 8, y0 + 8, colW - 16, rowH - 30);
+
+      // Subtle reflective glass or soft interior warm glow
+      const g = ctx.createLinearGradient(x0 + 11, y0 + 11, x0 + colW - 11, y0 + rowH - 24);
+      if (isWarmRoom) {
+        g.addColorStop(0, '#e2d8bd');
+        g.addColorStop(1, '#8c7a5b');
+      } else {
+        g.addColorStop(0, '#475569');
+        g.addColorStop(0.5, '#273447');
+        g.addColorStop(1, '#141c29');
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(x0 + 11, y0 + 11, colW - 22, rowH - 35);
+
+      // Center aluminum sash mullion
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(x0 + colW * 0.5 - 1.5, y0 + 11, 3, rowH - 35);
+
+      // Frosted balcony glass balustrade & handrail
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.42)';
+      ctx.fillRect(x0 + 5, y0 + rowH - 20, colW - 10, 14);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(x0 + 5, y0 + rowH - 21, colW - 10, 2);
+      ctx.fillRect(x0 + colW - 4, y0 + 4, 4, rowH - 24);
     }
   }
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy, true, false);
@@ -152,25 +184,47 @@ export function createUrbanTowerTexture(maxAnisotropy: number): THREE.CanvasText
   const colW = w / bays;
   for (let f = 0; f < floors; f++) {
     const y0 = f * rowH;
-    ctx.fillStyle = '#475569';
+    // Anodized structural spandrel beam between floors
+    ctx.fillStyle = '#334155';
     ctx.fillRect(0, y0, w, 10);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, y0 + 1, w, 2);
+
+    // Cohesive floor-by-floor office lighting rather than jarring color noise
+    const floorLitMode = (f * 5 + 2) % 9;
+    const isMechanicalFloor = f === 5 || f === 11;
     for (let b = 0; b < bays; b++) {
       const x0 = b * colW;
-      const seed = ((f * 17 + b * 5) % 13) / 13;
+      if (isMechanicalFloor) {
+        ctx.fillStyle = '#253142';
+        ctx.fillRect(x0 + 3, y0 + 11, colW - 6, rowH - 13);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+        for (let ly = y0 + 15; ly < y0 + rowH - 4; ly += 5) {
+          ctx.fillRect(x0 + 5, ly, colW - 10, 2);
+        }
+        continue;
+      }
+
+      const bayLit =
+        (floorLitMode === 0 && b < 6) ||
+        (floorLitMode === 3 && b >= 2) ||
+        (floorLitMode === 6 && b >= 1 && b <= 6);
       const grad = ctx.createLinearGradient(x0, y0 + 10, x0, y0 + rowH);
-      if (seed > 0.52) {
-        grad.addColorStop(0, '#fef3c7');
-        grad.addColorStop(0.7, '#f59e0b');
-        grad.addColorStop(1, '#78350f');
-      } else if (seed > 0.24) {
-        grad.addColorStop(0, '#7dd3fc');
-        grad.addColorStop(1, '#0c4a6e');
+      if (bayLit) {
+        grad.addColorStop(0, '#c8d6e5');
+        grad.addColorStop(0.55, '#8fa6bd');
+        grad.addColorStop(1, '#3b526b');
       } else {
-        grad.addColorStop(0, '#334155');
+        grad.addColorStop(0, '#3e536b');
+        grad.addColorStop(0.55, '#223246');
         grad.addColorStop(1, '#0f172a');
       }
       ctx.fillStyle = grad;
-      ctx.fillRect(x0 + 4, y0 + 11, colW - 8, rowH - 14);
+      ctx.fillRect(x0 + 3, y0 + 11, colW - 6, rowH - 13);
+
+      // Subtle low-E sky reflection highlight streak across curtain wall
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.08)';
+      ctx.fillRect(x0 + 4, y0 + 11, (colW - 8) * 0.45, rowH - 13);
     }
   }
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy, true, false);
@@ -184,27 +238,37 @@ export function createUrbanFactoryTexture(maxAnisotropy: number): THREE.CanvasTe
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#d1d5db';
+  // Matte galvalume corrugated warehouse cladding
+  ctx.fillStyle = '#c8cfd8';
   ctx.fillRect(0, 0, w, h);
 
   for (let x = 0; x < w; x += 12) {
-    ctx.fillStyle = x % 24 === 0 ? 'rgba(30,41,59,0.09)' : 'rgba(255,255,255,0.12)';
-    ctx.fillRect(x, 0, 6, h);
+    ctx.fillStyle = x % 24 === 0 ? 'rgba(30,41,59,0.08)' : 'rgba(255,255,255,0.14)';
+    ctx.fillRect(x, 0, 5, h);
   }
 
-  ctx.fillStyle = '#1d4ed8';
-  ctx.fillRect(0, 26, w, 18);
+  // Subdued slate-navy industrial fascia band
+  ctx.fillStyle = '#293e59';
+  ctx.fillRect(0, 22, w, 16);
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(0, 38, w, 3);
 
-  for (let x = 24; x < w - 32; x += 64) {
-    ctx.fillStyle = (x / 64) % 3 === 0 ? '#fde68a' : '#38bdf8';
-    ctx.fillRect(x, 64, 44, 24);
+  // Cohesive translucent clerestory ribbon glazing
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(20, 62, w - 40, 28);
+  ctx.fillStyle = '#6b8aa6';
+  for (let x = 24; x < w - 32; x += 48) {
+    ctx.fillRect(x, 66, 40, 20);
   }
 
+  // Sectional logistics loading bay roller doors
   for (let x = 28; x < w - 40; x += 96) {
-    ctx.fillStyle = '#64748b';
-    ctx.fillRect(x, 128, 68, 124);
     ctx.fillStyle = '#475569';
-    for (let y = 136; y < 248; y += 14) {
+    ctx.fillRect(x - 3, 124, 74, 130);
+    ctx.fillStyle = '#8b97a6';
+    ctx.fillRect(x, 128, 68, 126);
+    ctx.fillStyle = '#526072';
+    for (let y = 138; y < 248; y += 12) {
       ctx.fillRect(x + 2, y, 64, 3);
     }
   }
