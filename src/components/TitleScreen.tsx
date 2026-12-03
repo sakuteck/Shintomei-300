@@ -1,13 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Bike,
   CarFront,
   CloudSun,
-  Flame,
-  Gauge,
   Maximize2,
   Monitor,
-  Settings2,
+  Play,
+  SlidersHorizontal,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -51,323 +50,250 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStartDevice,
   onOpenGarage,
 }) => {
+  const [selectedDevice, setSelectedDevice] = useState<DeviceMode>(recommendedDevice);
+
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-start sm:justify-between [@media(max-height:540px)]:justify-start overflow-y-auto bg-gradient-to-b from-[#05080f]/82 via-[#05080f]/45 to-[#05080f]/94 px-3 py-3 sm:px-8 sm:py-6 [@media(max-height:540px)]:py-2 pt-safe pb-safe px-safe pointer-events-auto">
-      {/* Top Bar */}
-      <header className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          <div className="px-2.5 py-1 rounded border-2 border-white bg-[#005934] font-display-telemetry font-bold text-sm sm:text-lg tracking-wider text-white shadow">
+    <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-y-auto bg-gradient-to-b from-[#05080f]/60 via-transparent to-[#05080f]/85 px-4 py-3.5 sm:px-8 sm:py-6 [@media(max-height:540px)]:py-2.5 pt-safe pb-safe px-safe pointer-events-auto">
+      {/* Minimal Top Bar */}
+      <header className="w-full max-w-6xl mx-auto flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <span className="px-2 py-0.5 rounded border border-white/80 bg-[#005934] font-display-telemetry font-bold text-xs sm:text-sm tracking-wider text-white shadow">
             E1A
-          </div>
-          <div>
-            <div className="text-xs sm:text-sm font-bold text-emerald-300 tracking-wide">
-              SHIN-TOMEI EXPRESSWAY
-            </div>
-            <div className="text-[11px] text-slate-300 hidden sm:block [@media(max-height:540px)]:hidden">
-              海老名南JCT 〜 御殿場 〜 静岡 〜 浜松 〜 豊田東JCT（全33施設・253.2km）
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap justify-end">
-          <button
-            type="button"
-            onClick={() => onSelectWeather(weatherMode === WeatherMode.Live ? WeatherMode.Auto : WeatherMode.Live)}
-            title="現実の天気・時間帯と連動"
-            className={`min-h-[38px] sm:min-h-[40px] px-3 py-1.5 sm:py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              weatherMode === WeatherMode.Live
-                ? 'bg-emerald-700/90 border-emerald-400 text-white'
-                : 'bg-[#101827]/90 hover:bg-[#19253b] border-slate-700 text-sky-200'
-            }`}
-          >
-            <CloudSun className="w-4 h-4 shrink-0" />
-            <span>
-              {weatherMode === WeatherMode.Live
-                ? liveWeatherLoading
-                  ? '現実天気 取得中…'
-                  : liveWeather
-                    ? `現実: ${liveWeather.weatherLabelJa} ${Math.round(liveWeather.temperatureC)}℃`
-                    : '現実天気 ON'
-                : '現実天気と連動'}
-            </span>
-          </button>
-          <PWAInstallButton compact />
-          <button
-            type="button"
-            onClick={onShowLegalGuide}
-            className="min-h-[38px] sm:min-h-[40px] px-3 py-1.5 sm:py-2 rounded-xl bg-[#101827]/90 hover:bg-[#19253b] border border-slate-700 text-amber-300 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
-          >
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>法定速度案内</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Center Hero & PC / Smartphone Selection */}
-      <main className="w-full max-w-5xl mx-auto my-auto [@media(max-height:540px)]:my-2 py-3 sm:py-5 [@media(max-height:540px)]:py-1 space-y-3 sm:space-y-6 [@media(max-height:540px)]:space-y-2.5 shrink-0">
-        <div className="flex flex-row items-center justify-between gap-3 sm:gap-4 bg-[#080e1a]/78 border border-slate-700/70 rounded-2xl p-3.5 sm:p-6 [@media(max-height:540px)]:p-3 shadow-2xl">
-          <div className="space-y-1 sm:space-y-1.5 min-w-0">
-            <div className="text-[10px] sm:text-xs font-bold tracking-widest uppercase text-amber-400">
-              SPECIAL 300 KM/H SIMULATION · REAL 100–120 KM/H TRAFFIC
-            </div>
-            <h1 className="text-xl sm:text-4xl [@media(max-height:540px)]:text-lg font-black tracking-tight text-white leading-tight">
-              E1A 新東名 300km/h
-              <span className="block sm:inline sm:ml-2 text-sky-300">ハイウェイ・シミュレーター</span>
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed [@media(max-height:540px)]:hidden">
-              海老名南JCT(KP0.0)から豊田東JCT(KP253.2)まで全33のSA・PA・IC・JCTを実距離で再現。GTカー・EV・バイクそれぞれの自然な加速とハンドリングで、現実基準（原則100km/h・御殿場〜浜松いなさ120km/h）の交通流を駆け抜けます。
-            </p>
-          </div>
-
-          <div className="shrink-0 w-14 h-14 sm:w-20 sm:h-20 [@media(max-height:540px)]:w-12 [@media(max-height:540px)]:h-12 rounded-full bg-white border-[5px] sm:border-[6px] [@media(max-height:540px)]:border-[4px] border-[#d91c2b] flex flex-col items-center justify-center shadow-xl">
-            <span className="font-display-telemetry font-bold text-lg sm:text-2xl [@media(max-height:540px)]:text-base leading-none text-slate-900">
-              300
-            </span>
-            <span className="text-[8px] sm:text-[9px] font-bold text-slate-600 leading-none mt-0.5">
-              特例区間
-            </span>
-          </div>
-        </div>
-
-        {/* Device Mode Split Cards */}
-        <div className="grid grid-cols-1 landscape:grid-cols-2 md:grid-cols-2 gap-3 sm:gap-4">
-          {/* PC Mode Card */}
-          <section
-            className={`rounded-2xl border p-4 sm:p-5 [@media(max-height:540px)]:p-3 flex flex-col justify-between gap-3 sm:gap-4 [@media(max-height:540px)]:gap-2 shadow-2xl transition-colors ${
-              recommendedDevice === 'pc'
-                ? 'bg-[#0b1322]/92 border-sky-400/70'
-                : 'bg-[#0a101c]/88 border-slate-700/80'
-            }`}
-          >
-            <div className="space-y-2.5 [@media(max-height:540px)]:space-y-1.5">
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 sm:gap-3">
-                  <div className="w-10 h-10 sm:w-11 sm:h-11 [@media(max-height:540px)]:w-9 [@media(max-height:540px)]:h-9 rounded-xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0">
-                    <Monitor className="w-5 h-5 sm:w-6 sm:h-6" />
-                  </div>
-                  <div>
-                    <h2 className="text-base sm:text-xl font-bold text-white flex items-center gap-1.5 flex-wrap">
-                      <span>PC モード</span>
-                      {recommendedDevice === 'pc' && (
-                        <span className="text-[11px] font-bold text-sky-300">· 推奨</span>
-                      )}
-                    </h2>
-                    <p className="text-[11px] sm:text-xs text-slate-400">キーボード操作・大画面ワイド視界</p>
-                  </div>
-                </div>
-              </div>
-
-              <ul className="text-xs sm:text-sm [@media(max-height:540px)]:text-[11px] text-slate-300 space-y-1 border-t border-slate-800 pt-2.5 [@media(max-height:540px)]:pt-1.5">
-                <li>
-                  <span className="text-slate-400">操作：</span>
-                  <span className="font-display-telemetry font-bold text-white">WASD / 矢印</span>
-                  <span className="text-slate-400"> · 視点 </span>
-                  <span className="font-display-telemetry font-bold text-white">C</span>
-                  <span className="text-slate-400"> · 全画面 </span>
-                  <span className="font-display-telemetry font-bold text-white">F / U</span>
-                </li>
-                <li className="[@media(max-height:540px)]:hidden">
-                  <span className="text-slate-400">描写：</span>
-                  <span className="text-sky-200 font-medium">
-                    4Kソフトシャドウ · 動的光源 · 高速エッジブラー
-                  </span>
-                </li>
-              </ul>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => onStartDevice('pc', false)}
-                className="flex-1 min-h-[42px] sm:min-h-[46px] px-3 sm:px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors shadow-lg whitespace-nowrap"
-              >
-                <Gauge className="w-4 h-4 shrink-0" />
-                <span>PCで走る</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartDevice('pc', true)}
-                title="全画面・超高画質 (HUD非表示) で走る"
-                className="min-h-[42px] sm:min-h-[46px] px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <Maximize2 className="w-4 h-4 shrink-0" />
-                <span>全画面・超高画質</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenGarage('pc')}
-                aria-label="PCモードのガレージ設定"
-                className="min-h-[42px] sm:min-h-[46px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <Settings2 className="w-4 h-4 shrink-0" />
-                <span>設定</span>
-              </button>
-            </div>
-          </section>
-
-          {/* Smartphone Mode Card */}
-          <section
-            className={`rounded-2xl border p-4 sm:p-5 [@media(max-height:540px)]:p-3 flex flex-col justify-between gap-3 sm:gap-4 [@media(max-height:540px)]:gap-2 shadow-2xl transition-colors ${
-              recommendedDevice === 'mobile'
-                ? 'bg-[#091815]/92 border-emerald-400/70'
-                : 'bg-[#0a101c]/88 border-slate-700/80'
-            }`}
-          >
-            <div className="space-y-2.5 [@media(max-height:540px)]:space-y-1.5">
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 sm:gap-3">
-                  <div className="w-10 h-10 sm:w-11 sm:h-11 [@media(max-height:540px)]:w-9 [@media(max-height:540px)]:h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
-                    <Smartphone className="w-5 h-5 sm:w-6 sm:h-6" />
-                  </div>
-                  <div>
-                    <h2 className="text-base sm:text-xl font-bold text-white flex items-center gap-1.5 flex-wrap">
-                      <span>スマホ モード</span>
-                      {recommendedDevice === 'mobile' && (
-                        <span className="text-[11px] font-bold text-emerald-300">· 推奨</span>
-                      )}
-                    </h2>
-                    <p className="text-[11px] sm:text-xs text-slate-400">横画面・タッチ / ジャイロ & PWA対応</p>
-                  </div>
-                </div>
-              </div>
-
-              <ul className="text-xs sm:text-sm [@media(max-height:540px)]:text-[11px] text-slate-300 space-y-1 border-t border-slate-800 pt-2.5 [@media(max-height:540px)]:pt-1.5">
-                <li>
-                  <span className="text-slate-400">操作：</span>
-                  <span className="text-white font-semibold">親指ペダル（← → / 加速・減速）</span>
-                  <span className="text-slate-400"> ＋ ジャイロ</span>
-                </li>
-                <li className="[@media(max-height:540px)]:hidden">
-                  <span className="text-slate-400">爆走：</span>
-                  <span className="text-amber-200 font-medium">
-                    余計な表示を消した全画面・超高画質モード搭載
-                  </span>
-                </li>
-              </ul>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => onStartDevice('mobile', false)}
-                className="flex-1 min-h-[42px] sm:min-h-[46px] px-3 sm:px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors shadow-lg whitespace-nowrap"
-              >
-                <Smartphone className="w-4 h-4 shrink-0" />
-                <span>スマホで走る</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartDevice('mobile', true)}
-                title="スマホ全画面・爆走モード (極小HUD＋超高画質) で走る"
-                className="min-h-[42px] sm:min-h-[46px] px-3 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-400 hover:to-rose-400 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors shadow-lg whitespace-nowrap"
-              >
-                <Flame className="w-4 h-4 shrink-0" />
-                <span>全画面・爆走</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenGarage('mobile')}
-                aria-label="スマホモードのガレージ設定"
-                className="min-h-[42px] sm:min-h-[46px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <Settings2 className="w-4 h-4 shrink-0" />
-                <span>設定</span>
-              </button>
-            </div>
-          </section>
-        </div>
-      </main>
-
-      {/* Bottom Live Customizer Bar (Vehicle + Paint + Ultra-HD Switch) */}
-      <footer className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 bg-[#080e1a]/88 border border-slate-800 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 [@media(max-height:540px)]:py-2 shrink-0">
-        {/* 3-Way Vehicle Selector */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-slate-400">マシン</span>
-          <div className="grid grid-cols-3 gap-1 bg-[#05080f] p-1 rounded-xl border border-slate-800">
-            {[
-              { id: 'car' as VehicleType, label: 'GTスポーツ', icon: CarFront },
-              { id: 'bike' as VehicleType, label: 'バイク', icon: Bike },
-              { id: 'ev' as VehicleType, label: 'EV', icon: Zap },
-            ].map((item) => {
-              const Icon = item.icon;
-              const active = vehicleType === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectVehicleType(item.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-          <span className="text-xs font-medium text-slate-400">カラー</span>
-          <div className="flex items-center gap-1.5">
-            {(Object.keys(CAR_PAINTS) as CarPaintId[]).map((id) => {
-              const p = CAR_PAINTS[id];
-              const active = paint === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onSelectPaint(id)}
-                  title={p.nameJa}
-                  aria-label={p.nameJa}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg border transition-transform ${
-                    active
-                      ? 'border-white scale-110 ring-2 ring-amber-400/80'
-                      : 'border-slate-600 hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: p.swatch }}
-                />
-              );
-            })}
-          </div>
-          <span className="text-xs text-slate-300 hidden md:inline [@media(max-height:540px)]:hidden">
-            {CAR_PAINTS[paint].nameJa}
+          </span>
+          <span className="text-xs sm:text-sm font-semibold text-white/90 drop-shadow">
+            新東名高速道路
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-slate-400">画質</span>
-          <div className="grid grid-cols-2 gap-1 bg-[#05080f] p-1 rounded-xl border border-slate-800">
-            <button
-              type="button"
-              onClick={() => onSelectQuality(QualityMode.Ultra)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
-                qualityMode === QualityMode.Ultra
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>超高画質</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectQuality(QualityMode.Standard)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                qualityMode === QualityMode.Standard
-                  ? 'bg-slate-700 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <span>標準</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => onSelectWeather(weatherMode === WeatherMode.Live ? WeatherMode.Auto : WeatherMode.Live)}
+            title="現実の天気・時間帯と連動"
+            className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 backdrop-blur-md transition-colors whitespace-nowrap shrink-0 ${
+              weatherMode === WeatherMode.Live
+                ? 'bg-emerald-700/85 border-emerald-400/70 text-white'
+                : 'bg-black/40 hover:bg-black/60 border-white/12 text-slate-100'
+            }`}
+          >
+            <CloudSun className="w-4 h-4 shrink-0 text-sky-300" />
+            <span>
+              {weatherMode === WeatherMode.Live
+                ? liveWeatherLoading
+                  ? '天気取得中…'
+                  : liveWeather
+                    ? `${liveWeather.weatherLabelJa} ${Math.round(liveWeather.temperatureC)}℃`
+                    : '現実天気'
+                : '現実天気'}
+            </span>
+          </button>
+
+          <PWAInstallButton
+            compact
+            className="!bg-black/40 hover:!bg-black/60 !border-white/12 !text-slate-100 backdrop-blur-md"
+          />
+
+          <button
+            type="button"
+            onClick={onShowLegalGuide}
+            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-black/40 hover:bg-black/60 border border-white/12 text-slate-200 text-xs font-medium flex items-center gap-1.5 backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+          >
+            <ShieldCheck className="w-4 h-4 shrink-0 text-amber-300" />
+            <span className="hidden sm:inline">法定速度案内</span>
+            <span className="sm:hidden">案内</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Unboxed Floating Title — Open Center 3D Scene */}
+      <div className="w-full max-w-6xl mx-auto pt-3 sm:pt-6 [@media(max-height:540px)]:pt-1 pb-2 pointer-events-none shrink-0">
+        <div className="flex items-center gap-3.5 sm:gap-5">
+          <div className="shrink-0 w-12 h-12 sm:w-16 sm:h-16 [@media(max-height:540px)]:w-10 [@media(max-height:540px)]:h-10 rounded-full bg-white border-[4px] sm:border-[5px] border-[#d91c2b] flex flex-col items-center justify-center shadow-xl">
+            <span className="font-display-telemetry font-bold text-base sm:text-xl [@media(max-height:540px)]:text-sm leading-none text-slate-900">
+              300
+            </span>
+            <span className="text-[7px] sm:text-[8px] font-bold text-slate-600 leading-none mt-0.5">
+              km/h
+            </span>
+          </div>
+
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-5xl [@media(max-height:540px)]:text-xl font-black tracking-tight text-white leading-tight drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]">
+              新東名 300km/h
+              <span className="block sm:inline sm:ml-3 text-lg sm:text-3xl [@media(max-height:540px)]:text-base font-bold text-sky-200">
+                ハイウェイ・シミュレーター
+              </span>
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-200/90 mt-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] [@media(max-height:540px)]:hidden">
+              海老名南JCT 〜 豊田東JCT · 全33施設 253.2km 実距離再現
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Spacer keeping the center 3D highway unobstructed */}
+      <div className="flex-1 min-h-[24px] [@media(max-height:540px)]:min-h-[8px]" />
+
+      {/* Unified Floating Launch Dock */}
+      <footer className="w-full max-w-5xl mx-auto shrink-0">
+        <div className="rounded-2xl bg-[#070b12]/78 backdrop-blur-md border border-white/12 shadow-2xl divide-y divide-white/10">
+          {/* Quick Setup Row: Vehicle, Paint, Quality, Device */}
+          <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 [@media(max-height:540px)]:py-2 flex flex-wrap items-center justify-between gap-3">
+            {/* Vehicle Type */}
+            <div className="flex items-center gap-1 bg-black/45 p-1 rounded-xl border border-white/10">
+              {[
+                { id: 'car' as VehicleType, label: 'GT', icon: CarFront },
+                { id: 'bike' as VehicleType, label: 'バイク', icon: Bike },
+                { id: 'ev' as VehicleType, label: 'EV', icon: Zap },
+              ].map((item) => {
+                const Icon = item.icon;
+                const active = vehicleType === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectVehicleType(item.id)}
+                    className={`min-h-[34px] px-2.5 sm:px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-white text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Paint Swatches */}
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
+                {(Object.keys(CAR_PAINTS) as CarPaintId[]).map((id) => {
+                  const p = CAR_PAINTS[id];
+                  const active = paint === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onSelectPaint(id)}
+                      title={p.nameJa}
+                      aria-label={p.nameJa}
+                      className={`w-6 h-6 rounded-full border transition-transform shrink-0 ${
+                        active
+                          ? 'border-white scale-110 ring-2 ring-amber-400'
+                          : 'border-white/30 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: p.swatch }}
+                    />
+                  );
+                })}
+              </div>
+              <span className="text-xs text-slate-300 hidden lg:inline-block lg:w-44 truncate shrink-0 whitespace-nowrap [@media(max-height:540px)]:hidden">
+                {CAR_PAINTS[paint].nameJa}
+              </span>
+            </div>
+
+            {/* Quality & Device Mode */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1 bg-black/45 p-1 rounded-xl border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => onSelectQuality(QualityMode.Ultra)}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                    qualityMode === QualityMode.Ultra
+                      ? 'bg-sky-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>超高画質</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectQuality(QualityMode.Standard)}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    qualityMode === QualityMode.Standard
+                      ? 'bg-slate-600 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <span>標準</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 bg-black/45 p-1 rounded-xl border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDevice('pc')}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                    selectedDevice === 'pc'
+                      ? 'bg-slate-200 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Monitor className="w-3.5 h-3.5 shrink-0" />
+                  <span>PC</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDevice('mobile')}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                    selectedDevice === 'mobile'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                  <span>スマホ</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Launch Row */}
+          <div className="px-3.5 py-3 sm:px-5 sm:py-3.5 [@media(max-height:540px)]:py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+            <div className="text-xs text-slate-300 hidden md:flex items-center gap-2 [@media(max-height:540px)]:hidden">
+              <span>
+                {selectedDevice === 'pc'
+                  ? 'WASD / 矢印キー操作 · C 視点切替 · F 全画面'
+                  : 'タッチペダル / ジャイロ操作対応'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+              <button
+                type="button"
+                onClick={() => onOpenGarage(selectedDevice)}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-slate-200 text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span>詳細設定</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onStartDevice(selectedDevice, true)}
+                title="全画面・超高画質 (HUD最小表示) で走る"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/15 text-sky-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Maximize2 className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">全画面・超高画質</span>
+                <span className="sm:hidden">全画面</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onStartDevice(selectedDevice, false)}
+                className="flex-1 sm:flex-initial sm:min-w-[168px] min-h-[44px] px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 transition-colors shadow-lg whitespace-nowrap shrink-0"
+              >
+                <Play className="w-4 h-4 fill-current shrink-0" />
+                <span>走り出す</span>
+              </button>
+            </div>
           </div>
         </div>
       </footer>
     </div>
   );
 };
-

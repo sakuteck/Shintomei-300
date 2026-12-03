@@ -84,6 +84,7 @@ export enum TrafficArchetype {
 export type WeatherEventKind = 'none' | 'guerrilla_rain' | 'thunderstorm' | 'dense_fog' | 'crosswind';
 
 export interface TelemetrySnapshot {
+  fps: number;
   vehicleType: VehicleType;
   speedKmh: number;
   rpm: number;

@@ -86,6 +86,7 @@ async function releaseAppFullscreen(): Promise<void> {
 }
 
 const INITIAL_TELEMETRY: TelemetrySnapshot = {
+  fps: 60,
   vehicleType: 'car',
   speedKmh: 120,
   rpm: 4100,
@@ -166,6 +167,7 @@ export default function App() {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cinemaHudHidden, setCinemaHudHidden] = useState(false);
+  const [showFps, setShowFps] = useState(true);
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [banner, setBanner] = useState<SafetyBannerMessage | null>({
@@ -754,10 +756,12 @@ export default function App() {
           muted={muted}
           isFullscreen={isFullscreen}
           cinemaHudHidden={cinemaHudHidden}
+          showFps={showFps}
           dockCollapsed={dockCollapsed}
           onToggleDock={() => setDockCollapsed((v) => !v)}
           onToggleFullscreen={toggleFullscreen}
           onToggleCinemaHud={handleToggleCinemaHud}
+          onToggleFps={() => setShowFps((v) => !v)}
           onToggleGyro={handleToggleGyro}
           onSelectWeather={handleSelectWeather}
           onSyncGeoWeather={handleSyncGeoWeather}
