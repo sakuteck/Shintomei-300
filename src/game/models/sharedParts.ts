@@ -107,6 +107,65 @@ export function createCurvedGlassGeo(
   return geo;
 }
 
+export function createSideWindowGeo(
+  sideSign: -1 | 1,
+  zFrontTop: number,
+  zFrontBot: number,
+  zRearTop: number,
+  zRearBot: number,
+  yBot: number,
+  yTop: number,
+  xBot: number,
+  xTop: number,
+  camber = 0.024,
+  segU = 14,
+  segV = 6,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const stride = segU + 1;
+
+  for (let v = 0; v <= segV; v++) {
+    const vNorm = v / segV;
+    const zStart = THREE.MathUtils.lerp(zFrontBot, zFrontTop, vNorm);
+    const zEnd = THREE.MathUtils.lerp(zRearBot, zRearTop, vNorm);
+    const xBase = THREE.MathUtils.lerp(xBot, xTop, vNorm);
+    const yVal = THREE.MathUtils.lerp(yBot, yTop, vNorm);
+
+    for (let u = 0; u <= segU; u++) {
+      const uNorm = u / segU;
+      const zVal = THREE.MathUtils.lerp(zStart, zEnd, uNorm);
+      const bulge =
+        (Math.sin(vNorm * Math.PI) * 0.65 + Math.sin(uNorm * Math.PI) * 0.35) * camber;
+      const xVal = sideSign * (xBase + bulge);
+      positions.push(xVal, yVal, zVal);
+      uvs.push(uNorm, vNorm);
+    }
+  }
+
+  for (let v = 0; v < segV; v++) {
+    for (let u = 0; u < segU; u++) {
+      const a = v * stride + u;
+      const b = a + 1;
+      const c = (v + 1) * stride + u;
+      const d = c + 1;
+      if (sideSign > 0) {
+        indices.push(a, b, c, b, d, c);
+      } else {
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function createCaliperGeo(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, 0.204, -0.54, 0.54, false);
@@ -442,10 +501,12 @@ export function addSculptedWheelFlares(
   coords: [number, number, boolean, boolean][],
   mat: THREE.Material,
   yCenter = 0.34,
+  flareX?: number,
 ): void {
   for (const [wx, wz] of coords) {
     const flare = new THREE.Mesh(sharedWheelFlareGeo, mat);
-    flare.position.set(wx * 1.02, yCenter + 0.02, wz);
+    const sideSign = Math.sign(wx) || 1;
+    flare.position.set(flareX !== undefined ? sideSign * flareX : wx * 1.02, yCenter + 0.02, wz);
     parent.add(flare);
   }
 }
@@ -609,10 +670,10 @@ export function addSedanGreenhouse(
   bodyPivot.add(new THREE.Mesh(roofGeo, roofMat));
 
   const sunroof = new THREE.Mesh(
-    createCurvedGlassGeo(w * 0.48, roofLen * 0.58, 0.024, 0.01, isTraffic ? 10 : 20, isTraffic ? 4 : 10),
+    createCurvedGlassGeo(w * 0.48, roofLen * 0.58, 0.015, 0.008, isTraffic ? 10 : 20, isTraffic ? 4 : 10),
     glassMat,
   );
-  sunroof.position.set(0, roofY + 0.044, glassCenterZ - roofLen * 0.08);
+  sunroof.position.set(0, roofY + 0.095, glassCenterZ - roofLen * 0.08);
   bodyPivot.add(sunroof);
 
   const finShape = new THREE.Shape();
@@ -622,7 +683,7 @@ export function addSedanGreenhouse(
   finShape.closePath();
   const finGeo = createSmoothExtrudedShape(finShape, 0.028, 0.006, isTraffic ? 2 : 4, isTraffic ? 8 : 16);
   const fin = new THREE.Mesh(finGeo, pillarMat);
-  fin.position.set(0, roofY + 0.036, glassCenterZ + roofLen * 0.34);
+  fin.position.set(0, roofY + 0.095, glassCenterZ + roofLen * 0.3);
   bodyPivot.add(fin);
 
   const aTilt = Math.atan2(greenhouseSpan * 0.22, hGlass);
@@ -706,12 +767,24 @@ export function addSedanGreenhouse(
   rearWin.renderOrder = 2;
   bodyPivot.add(rearWin);
 
-  const sideWinGeo = createCurvedGlassGeo(greenhouseSpan * 0.75, hGlass + 0.03, 0.036, 0.016, isTraffic ? 12 : 24, isTraffic ? 5 : 10);
-  sideWinGeo.rotateY(Math.PI / 2);
-  for (const side of [-1, 1]) {
-    const sw = new THREE.Mesh(sideWinGeo, glassMat);
-    sw.position.set(side * (w * 0.415), (roofY + beltY) * 0.5, glassCenterZ);
-    sw.rotation.z = side * 0.2;
+  const uSegSide = isTraffic ? 12 : 20;
+  const vSegSide = isTraffic ? 5 : 8;
+  for (const side of [-1, 1] as const) {
+    const swGeo = createSideWindowGeo(
+      side,
+      zFront + greenhouseSpan * 0.225,
+      zFront + greenhouseSpan * 0.035,
+      zRear - greenhouseSpan * 0.225,
+      zRear - greenhouseSpan * 0.035,
+      beltY - 0.006,
+      roofY + 0.004,
+      w * 0.422,
+      w * 0.386,
+      0.022,
+      uSegSide,
+      vSegSide,
+    );
+    const sw = new THREE.Mesh(swGeo, glassMat);
     sw.renderOrder = 2;
     bodyPivot.add(sw);
   }
@@ -736,13 +809,19 @@ export function addMultiElementLightClusters(
   leftBlinkerMat: THREE.Material,
   rightBlinkerMat: THREE.Material,
   fullWidthTailbar = false,
+  frontZ?: number,
+  rearZ?: number,
+  tailY?: number,
 ): void {
   const clusterScale = THREE.MathUtils.clamp(width / 1.84, 0.85, 1.25);
+  const hlZ = frontZ ?? -len * 0.49;
+  const tlZ = rearZ ?? len * 0.485;
+  const tlY = tailY ?? lightY + 0.06;
 
   for (const side of [-1, 1]) {
     // Front Multi-Projector Optical Headlight Assembly
     const hlGroup = new THREE.Group();
-    hlGroup.position.set(side * (width * 0.34), lightY, -len * 0.49);
+    hlGroup.position.set(side * (width * 0.34), lightY, hlZ);
     hlGroup.rotation.y = side * -0.22;
     hlGroup.scale.setScalar(clusterScale);
 
@@ -766,7 +845,7 @@ export function addMultiElementLightClusters(
 
     // Rear Wrap-Around 3-Blade Sequential LED Taillight Cluster
     const tlGroup = new THREE.Group();
-    tlGroup.position.set(side * (width * 0.335), lightY + 0.06, len * 0.485);
+    tlGroup.position.set(side * (width * 0.335), tlY, tlZ);
     tlGroup.rotation.y = Math.PI + side * -0.18;
     tlGroup.scale.setScalar(clusterScale);
 
@@ -803,7 +882,7 @@ export function addMultiElementLightClusters(
       tailLightMat,
     );
     centerBar.rotation.y = Math.PI;
-    centerBar.position.set(0, lightY + 0.07, len * 0.498);
+    centerBar.position.set(0, tlY + 0.01, tlZ + 0.015);
     bodyPivot.add(centerBar);
   }
 }

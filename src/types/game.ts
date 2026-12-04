@@ -122,6 +122,8 @@ export interface TelemetrySnapshot {
   jctBranchRemainingM: number;
   inIcLocal: boolean;
   icLocalRemainingM: number;
+  inStoreInterior: boolean;
+  activeStoreNameJa: string;
   leanDeg: number;
   brakeHeat: number;
   inParkingBay: boolean;
@@ -131,6 +133,52 @@ export interface TelemetrySnapshot {
   absActive: boolean;
   headlightsOn: boolean;
   passingFlashActive: boolean;
+}
+
+export interface MinimapPoint {
+  dx: number;
+  dz: number;
+}
+
+export interface MinimapTrafficBlip {
+  dx: number;
+  dz: number;
+  kind: 'same' | 'oncoming' | 'patrol';
+}
+
+export interface MinimapSignalCross {
+  dx: number;
+  dz: number;
+  yawRel: number;
+}
+
+export interface MinimapStorePad {
+  dx: number;
+  dz: number;
+  yawRel: number;
+  halfW: number;
+  halfL: number;
+  type: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface MinimapData {
+  activeMode: 'highway' | 'jct_viaduct' | 'jct_branch' | 'ic_local';
+  speedKmh: number;
+  kilometerPost: number;
+  roadPointCount: number;
+  roadPoints: MinimapPoint[];
+  trafficCount: number;
+  trafficBlips: MinimapTrafficBlip[];
+  signalCount: number;
+  signals: MinimapSignalCross[];
+  storeCount: number;
+  stores: MinimapStorePad[];
+  milestoneLabel: string;
+  milestoneDistM: number;
+  milestoneType: 'jct' | 'sa' | 'pa' | 'ic' | null;
+  milestoneDx: number;
+  milestoneDz: number;
+  milestoneActive: boolean;
 }
 
 export interface IcClearSummary {

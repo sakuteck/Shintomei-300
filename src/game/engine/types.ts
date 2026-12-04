@@ -115,6 +115,8 @@ export interface PlayerRuntimeState {
   jctClearTriggeredForS: number;
   icLocalState: IcLocalRuntimeState | null;
   icTollPassedForS: number;
+  inStoreInterior: boolean;
+  activeStoreNameJa: string;
   smoothThrottle: number;
   smoothBrake: number;
   brakeHeat: number;
@@ -161,6 +163,7 @@ export interface CameraRuntimeState {
   camLagY: number;
   camLagZ: number;
   camLongOffset: number;
+  storeCamBlend: number;
   initialized: boolean;
   desiredCamPos: THREE.Vector3;
   desiredCamLook: THREE.Vector3;

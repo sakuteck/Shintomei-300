@@ -14,6 +14,7 @@ import {
   createCurvedGlassGeo,
   createDetailedWheel,
   createExhaustTipLatheGeo,
+  createSideWindowGeo,
   createSmoothExtrudedShape,
   sharedBumperWrapGeo,
   sharedChromeMat,
@@ -140,6 +141,7 @@ export function createTrafficCar(
   archetype: TrafficArchetype,
   colorHex: number,
   textures: ProceduralTexturePack,
+  isParked = false,
 ): TrafficCarRig {
   const spec = TRAFFIC_SPECS[archetype];
   const root = new THREE.Group();
@@ -151,7 +153,7 @@ export function createTrafficCar(
   const shadowMat = new THREE.MeshBasicMaterial({
     map: textures.contactShadow,
     transparent: true,
-    opacity: 0.62,
+    opacity: isParked ? 0.56 : 0.62,
     depthWrite: false,
   });
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
@@ -169,14 +171,14 @@ export function createTrafficCar(
   const tailLightMat = new THREE.MeshStandardMaterial({
     color: 0xaa1118,
     emissive: 0xff1a24,
-    emissiveIntensity: 0.78,
+    emissiveIntensity: isParked ? 0.08 : 0.78,
     roughness: 0.18,
   });
 
   const headLightMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5f9,
     emissive: 0xfef3c7,
-    emissiveIntensity: 0.62,
+    emissiveIntensity: isParked ? 0.05 : 0.62,
     roughness: 0.14,
   });
 
@@ -251,42 +253,64 @@ export function createTrafficCar(
     const speedLampMat = new THREE.MeshStandardMaterial({
       color: 0x4ade80,
       emissive: 0x22c55e,
-      emissiveIntensity: 1.35,
+      emissiveIntensity: isParked ? 0.08 : 1.35,
       roughness: 0.2,
     });
     for (const sx of [-0.24, 0, 0.24]) {
       const slamp = new THREE.Mesh(new THREE.SphereGeometry(0.044, 14, 12), speedLampMat);
-      slamp.position.set(sx, 2.52, -len * 0.5 + 0.44);
+      slamp.position.set(sx, 2.58, -len * 0.5 + 0.48);
       bodyPivot.add(slamp);
     }
 
     addInteriorCabin(bodyPivot, w * 0.85, 1.25, -len * 0.5 + 1.0, false, true);
-    for (const side of [-1, 1]) {
+    const cabBackWall = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.88, 0.92, 0.2),
+      bodyMat,
+    );
+    cabBackWall.position.set(0, 1.86, -len * 0.5 + 2.02);
+    bodyPivot.add(cabBackWall);
+
+    for (const side of [-1, 1] as const) {
       const post = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.9, 4, 8), bodyMat);
       post.position.set(side * (w * 0.425), 1.86, -len * 0.5 + 0.25);
       post.rotation.x = 0.16;
       bodyPivot.add(post);
 
-      const sideWin = new THREE.Mesh(
-        createCurvedGlassGeo(1.42, 0.78, 0.025, 0.015, 8, 4),
-        sharedTrafficWindowGlassMat,
+      const bPost = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.9, 4, 8), bodyMat);
+      bPost.position.set(side * (w * 0.43), 1.86, -len * 0.5 + 2.0);
+      bodyPivot.add(bPost);
+
+      const sideWinGeo = createSideWindowGeo(
+        side,
+        -len * 0.5 + 0.3,
+        -len * 0.5 + 0.22,
+        -len * 0.5 + 1.98,
+        -len * 0.5 + 1.98,
+        1.44,
+        2.25,
+        w * 0.445,
+        w * 0.425,
+        0.018,
+        8,
+        4,
       );
-      sideWin.rotation.y = Math.PI / 2;
-      sideWin.position.set(side * (w * 0.445), 1.86, -len * 0.5 + 1.05);
+      const sideWin = new THREE.Mesh(sideWinGeo, sharedTrafficWindowGlassMat);
+      sideWin.renderOrder = 2;
       bodyPivot.add(sideWin);
     }
 
     const cabWindshieldGeo = createCurvedGlassGeo(w * 0.84, 0.9, 0.068, 0.028, 12, 6);
     const cabWindshield = new THREE.Mesh(cabWindshieldGeo, sharedTrafficWindowGlassMat);
-    cabWindshield.position.set(0, 1.86, -len * 0.5 + 0.17);
+    cabWindshield.position.set(0, 1.86, -len * 0.5 + 0.14);
     cabWindshield.rotation.x = -Math.PI / 2 + 0.17;
+    cabWindshield.renderOrder = 2;
     bodyPivot.add(cabWindshield);
 
     // Dual truck wipers
     for (const wx of [-0.42, 0.35]) {
       const wiper = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.56, 4, 8), sharedDarkTrimMat);
       wiper.rotation.z = 1.28;
-      wiper.position.set(wx, 1.48, -len * 0.5 + 0.08);
+      wiper.position.set(wx, 1.48, -len * 0.5 + 0.04);
       bodyPivot.add(wiper);
     }
 
@@ -298,26 +322,26 @@ export function createTrafficCar(
     deflectorShape.closePath();
     bodyPivot.add(new THREE.Mesh(createSmoothExtrudedShape(deflectorShape, w * 0.9, 0.065, 5, 20), bodyMat));
 
-    // Recessed matte honeycomb grille + 3 curved chrome louvers + emblem
-    const truckGrille = new THREE.Mesh(createCurvedBumperGeo(w * 0.72, 0.48, 0.08, 0.045), sharedDarkTrimMat);
-    truckGrille.position.set(0, 1.03, -len * 0.5 - 0.01);
+    // Recessed matte honeycomb grille + 3 curved chrome louvers + emblem (proud of cab front bevel)
+    const truckGrille = new THREE.Mesh(createCurvedBumperGeo(w * 0.72, 0.46, 0.08, 0.045), sharedDarkTrimMat);
+    truckGrille.position.set(0, 1.03, -len * 0.5 - 0.095);
     bodyPivot.add(truckGrille);
     for (let bar = 0; bar < 3; bar++) {
       const gBar = new THREE.Mesh(createCurvedBumperGeo(w * 0.68, 0.045, 0.06, 0.045), sharedChromeMat);
-      gBar.position.set(0, 0.89 + bar * 0.13, -len * 0.5 - 0.025);
+      gBar.position.set(0, 0.89 + bar * 0.13, -len * 0.5 - 0.115);
       bodyPivot.add(gBar);
     }
     const truckBadge = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.018, 10, 22), sharedChromeMat);
     truckBadge.scale.set(1.4, 0.85, 1.0);
-    truckBadge.position.set(0, 1.29, -len * 0.5 - 0.055);
+    truckBadge.position.set(0, 1.29, -len * 0.5 - 0.15);
     bodyPivot.add(truckBadge);
 
     const bumper = new THREE.Mesh(createCurvedBumperGeo(w * 0.96, 0.32, 0.16, 0.08), sharedChromeMat);
-    bumper.position.set(0, 0.47, -len * 0.5 - 0.04);
+    bumper.position.set(0, 0.47, -len * 0.5 - 0.08);
     bodyPivot.add(bumper);
 
     const lowerAirDam = new THREE.Mesh(createCurvedBumperGeo(w * 0.92, 0.12, 0.12, 0.075), sharedDarkTrimMat);
-    lowerAirDam.position.set(0, 0.29, -len * 0.5 - 0.03);
+    lowerAirDam.position.set(0, 0.29, -len * 0.5 - 0.07);
     bodyPivot.add(lowerAirDam);
 
     // Japanese truck side mirror arms + convex spotter mirrors + underrun bars + reflector mudflaps
@@ -377,7 +401,7 @@ export function createTrafficCar(
       bodyPivot.add(airHorn);
 
       const cabCornerMarker = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 10), amberSideMat);
-      cabCornerMarker.position.set(side * (w * 0.42), 2.48, -len * 0.5 + 0.42);
+      cabCornerMarker.position.set(side * (w * 0.42), 2.5, -len * 0.5 + 0.26);
       bodyPivot.add(cabCornerMarker);
 
       const mudflap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.032), sharedDarkTrimMat);
@@ -465,7 +489,7 @@ export function createTrafficCar(
       new THREE.PlaneGeometry(0.42, 0.21),
       new THREE.MeshStandardMaterial({ map: textures.plateGreen, roughness: 0.4 }),
     );
-    plate.position.set(0, 0.55, len * 0.5 + 0.045);
+    plate.position.set(0, 0.56, len * 0.5 + 0.055);
     bodyPivot.add(plate);
 
     // Front steer single wheels + Rear tandem dual-tire ("dualie") assemblies!
@@ -536,16 +560,16 @@ export function createTrafficCar(
     }
 
     const keiBumper = new THREE.Mesh(createCurvedBumperGeo(w * 0.96, 0.23, 0.17, 0.09), bodyMat);
-    keiBumper.position.set(0, 0.34, -len * 0.5 + 0.02);
+    keiBumper.position.set(0, 0.34, -len * 0.5 - 0.05);
     bodyPivot.add(keiBumper);
 
     const lowerDam = new THREE.Mesh(createCurvedBumperGeo(w * 0.72, 0.11, 0.08, 0.06), sharedDarkTrimMat);
-    lowerDam.position.set(0, 0.29, -len * 0.5 - 0.015);
+    lowerDam.position.set(0, 0.29, -len * 0.5 - 0.09);
     bodyPivot.add(lowerDam);
 
-    for (const gy of [0.52, 0.56, 0.60]) {
+    for (const gy of [0.52, 0.56, 0.6]) {
       const grilleBar = new THREE.Mesh(createCurvedBumperGeo(w * 0.62, 0.022, 0.06, 0.05), sharedChromeMat);
-      grilleBar.position.set(0, gy, -len * 0.5 - 0.022);
+      grilleBar.position.set(0, gy, -len * 0.5 - 0.085);
       bodyPivot.add(grilleBar);
     }
 
@@ -554,14 +578,14 @@ export function createTrafficCar(
       new THREE.MeshStandardMaterial({ map: textures.plateYellow, roughness: 0.4 }),
     );
     frontPlate.rotation.y = Math.PI;
-    frontPlate.position.set(0, 0.35, -len * 0.5 - 0.045);
+    frontPlate.position.set(0, 0.35, -len * 0.5 - 0.17);
     bodyPivot.add(frontPlate);
 
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(0.32, 0.16),
       new THREE.MeshStandardMaterial({ map: textures.plateYellow, roughness: 0.4 }),
     );
-    plate.position.set(0, 0.44, len * 0.5 + 0.035);
+    plate.position.set(0, 0.44, len * 0.5 + 0.095);
     bodyPivot.add(plate);
   } else if (archetype === TrafficArchetype.PatrolCar) {
     // Sleek Two-Tone Crown Expressway Patrol Interceptor
@@ -604,7 +628,7 @@ export function createTrafficCar(
     addSedanGreenhouse(bodyPivot, w, whiteMat, sharedDarkTrimMat, 1.38, 0.85, -0.95, 1.25, true);
 
     const crownGrille = new THREE.Mesh(createCurvedBumperGeo(w * 0.5, 0.22, 0.06, 0.045), sharedChromeMat);
-    crownGrille.position.set(0, 0.49, -len * 0.5 - 0.025);
+    crownGrille.position.set(0, 0.49, -len * 0.5 - 0.075);
     bodyPivot.add(crownGrille);
 
     const goldCrest = new THREE.Mesh(
@@ -612,7 +636,7 @@ export function createTrafficCar(
       new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.9, roughness: 0.2 }),
     );
     goldCrest.rotation.x = Math.PI / 2;
-    goldCrest.position.set(0, 0.52, -len * 0.5 - 0.04);
+    goldCrest.position.set(0, 0.52, -len * 0.5 - 0.14);
     bodyPivot.add(goldCrest);
 
     const bugDeflector = new THREE.Mesh(
@@ -674,7 +698,7 @@ export function createTrafficCar(
     for (const side of [-1, 1]) {
       const fFlash = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.085, 6, 10), patrolFrontFlashMat);
       fFlash.rotation.z = Math.PI / 2;
-      fFlash.position.set(side * 0.28, 0.56, -len * 0.5 - 0.025);
+      fFlash.position.set(side * 0.28, 0.56, -len * 0.5 - 0.13);
       bodyPivot.add(fFlash);
 
       const whip = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.008, 0.48, 8), sharedChromeMat);
@@ -687,7 +711,7 @@ export function createTrafficCar(
       new THREE.PlaneGeometry(0.35, 0.17),
       new THREE.MeshStandardMaterial({ map: textures.plateWhite, roughness: 0.4 }),
     );
-    plate.position.set(0, 0.48, len * 0.5 + 0.035);
+    plate.position.set(0, 0.53, len * 0.5 + 0.125);
     bodyPivot.add(plate);
   } else {
     // High-Poly Sculpted Sedan or Wide-Hip Sports Coupe (bezier body, hood dome, side creases, rear diffuser & wing)
@@ -743,14 +767,14 @@ export function createTrafficCar(
     rearBump.position.set(0, 0.35, len * 0.5 - 0.02);
     bodyPivot.add(rearBump);
 
-    // Sculpted multi-fin rear diffuser + dark fascia
+    // Sculpted multi-fin rear diffuser + dark fascia (aligned with beveled rear bumper)
     const rearDiffuser = new THREE.Mesh(createCurvedBumperGeo(w * 0.78, 0.13, 0.12, 0.06), sharedDarkTrimMat);
     rearDiffuser.rotation.y = Math.PI;
-    rearDiffuser.position.set(0, 0.24, len * 0.5);
+    rearDiffuser.position.set(0, 0.24, len * 0.5 + 0.065);
     bodyPivot.add(rearDiffuser);
     for (const fx of [-w * 0.28, -w * 0.14, 0, w * 0.14, w * 0.28]) {
       const fin = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.12, 0.24), sharedDarkTrimMat);
-      fin.position.set(fx, 0.22, len * 0.48);
+      fin.position.set(fx, 0.22, len * 0.5 + 0.02);
       bodyPivot.add(fin);
     }
 
@@ -785,15 +809,15 @@ export function createTrafficCar(
       repeater.position.set(side * (w * 0.494), 0.54, -len * 0.24);
       bodyPivot.add(repeater);
 
-      // Lower bumper fog-intake grille pockets
+      // Lower bumper fog-intake grille pockets (flush outside front bumper wrap)
       const fogPod = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.14, 6, 14), sharedInteriorMat);
       fogPod.rotation.z = Math.PI / 2;
       fogPod.rotation.y = side * -0.25;
-      fogPod.position.set(side * (w * 0.34), 0.35, -len * 0.485);
+      fogPod.position.set(side * (w * 0.34), 0.35, -len * 0.5 - 0.06);
       bodyPivot.add(fogPod);
 
       const fogLamp = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 12), headLightMat);
-      fogLamp.position.set(side * (w * 0.36), 0.35, -len * 0.495);
+      fogLamp.position.set(side * (w * 0.36), 0.35, -len * 0.5 - 0.095);
       bodyPivot.add(fogLamp);
     }
 
@@ -811,12 +835,12 @@ export function createTrafficCar(
     );
 
     const grille = new THREE.Mesh(createCurvedBumperGeo(w * 0.56, 0.19, 0.065, 0.055), sharedInteriorMat);
-    grille.position.set(0, 0.45, -len * 0.5 - 0.025);
+    grille.position.set(0, 0.45, -len * 0.5 - 0.075);
     bodyPivot.add(grille);
 
-    for (const gBarY of [0.41, 0.455, 0.50]) {
+    for (const gBarY of [0.41, 0.455, 0.5]) {
       const grilleChrome = new THREE.Mesh(createCurvedBumperGeo(w * 0.52, 0.018, 0.065, 0.055), sharedChromeMat);
-      grilleChrome.position.set(0, gBarY, -len * 0.5 - 0.032);
+      grilleChrome.position.set(0, gBarY, -len * 0.5 - 0.082);
       bodyPivot.add(grilleChrome);
     }
 
@@ -855,14 +879,14 @@ export function createTrafficCar(
       new THREE.MeshStandardMaterial({ map: textures.plateWhite, roughness: 0.4 }),
     );
     frontPlate.rotation.y = Math.PI;
-    frontPlate.position.set(0, 0.34, -len * 0.5 - 0.05);
+    frontPlate.position.set(0, 0.34, -len * 0.5 - 0.162);
     bodyPivot.add(frontPlate);
 
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(0.35, 0.17),
       new THREE.MeshStandardMaterial({ map: textures.plateWhite, roughness: 0.4 }),
     );
-    plate.position.set(0, 0.46, len * 0.5 + 0.04);
+    plate.position.set(0, 0.52, len * 0.5 + 0.135);
     bodyPivot.add(plate);
   }
 
@@ -891,16 +915,17 @@ export function createTrafficCar(
     }
 
     const exhaust = new THREE.Mesh(createExhaustTipLatheGeo(0.046, 0.032, 0.14, 32), sharedChromeMat);
-    exhaust.position.set(w * 0.28, 0.24, len * 0.5 + 0.01);
+    exhaust.position.set(w * 0.28, 0.24, len * 0.5 + 0.09);
     bodyPivot.add(exhaust);
     if (archetype === TrafficArchetype.SportsCoupe || archetype === TrafficArchetype.PatrolCar) {
       const exhaustL = new THREE.Mesh(createExhaustTipLatheGeo(0.046, 0.032, 0.14, 32), sharedChromeMat);
-      exhaustL.position.set(-w * 0.28, 0.24, len * 0.5 + 0.01);
+      exhaustL.position.set(-w * 0.28, 0.24, len * 0.5 + 0.09);
       bodyPivot.add(exhaustL);
     }
 
     const wheelZOff = len * 0.31;
-    const wheelXOff = w * 0.46;
+    const isKei = archetype === TrafficArchetype.KeiWagon;
+    const wheelXOff = w * (isKei ? 0.415 : 0.435);
     const coords: [number, number, boolean, boolean][] = [
       [-wheelXOff, -wheelZOff, true, true],
       [wheelXOff, -wheelZOff, false, true],
@@ -908,7 +933,7 @@ export function createTrafficCar(
       [wheelXOff, wheelZOff, false, false],
     ];
     addWheelArchLiners(bodyPivot, coords, 0.33);
-    addSculptedWheelFlares(bodyPivot, coords, bodyMat, 0.33);
+    addSculptedWheelFlares(bodyPivot, coords, bodyMat, 0.33, w * 0.482);
 
     for (const [wx, wz, isLeft] of coords) {
       const { hubCarrier, spinGroup } = createDetailedWheel(
@@ -917,13 +942,29 @@ export function createTrafficCar(
         archetype === TrafficArchetype.SportsCoupe,
       );
       hubCarrier.position.set(wx, 0.33, wz);
+      if (isKei) {
+        hubCarrier.scale.set(0.86, 0.94, 0.94);
+      }
       root.add(hubCarrier);
       wheels.push(spinGroup);
     }
   }
 
   // Sculpted Multi-Element Projector Headlights & Wrap-Around LED Taillight Clusters
-  const lightY = archetype === TrafficArchetype.BoxTruck ? 0.72 : 0.58;
+  const lightY = archetype === TrafficArchetype.BoxTruck ? 0.68 : archetype === TrafficArchetype.KeiWagon ? 0.6 : 0.58;
+  const frontZ = archetype === TrafficArchetype.BoxTruck ? -len * 0.5 - 0.145 : -len * 0.5 - 0.095;
+  const rearZ =
+    archetype === TrafficArchetype.BoxTruck
+      ? len * 0.5 + 0.015
+      : archetype === TrafficArchetype.KeiWagon
+        ? len * 0.5 + 0.08
+        : len * 0.5 + 0.085;
+  const tailY =
+    archetype === TrafficArchetype.BoxTruck
+      ? 0.56
+      : archetype === TrafficArchetype.KeiWagon
+        ? 0.72
+        : lightY + 0.08;
   addMultiElementLightClusters(
     bodyPivot,
     w,
@@ -934,6 +975,9 @@ export function createTrafficCar(
     leftBlinkerMat,
     rightBlinkerMat,
     archetype === TrafficArchetype.SportsCoupe,
+    frontZ,
+    rearZ,
+    tailY,
   );
 
   // Merge static sub-meshes per shared material so each NPC vehicle costs ~12 draw calls instead of ~90
@@ -942,6 +986,7 @@ export function createTrafficCar(
   return {
     root,
     bodyPivot,
+    bodyPaintMat: bodyMat,
     wheels,
     shadowMeshes,
     tailLightMat,

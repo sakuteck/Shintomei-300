@@ -99,27 +99,29 @@ export const MilestoneNavCard: React.FC<MilestoneNavCardProps> = ({
                 ? '駐車完了 [P]（アクセルで前進 · 減速長押しでバックR）'
                 : telemetry.inParkingBay
                   ? '空き駐車枠 [P] 内！（減速して停車すると駐車完了 +800pts）'
-                  : telemetry.inIcLocal
-                    ? `一般道 1.0km 走行中（終点まで あと ${(telemetry.icLocalRemainingM / 1000).toFixed(2)}km）`
-                    : telemetry.inJctBranch
-                      ? `JCT連絡道 5.0km 走行中（終点まで あと ${(telemetry.jctBranchRemainingM / 1000).toFixed(2)}km）`
-                      : telemetry.inMergeLane
-                        ? '加速車線走行中（十分に加速して右の本線へ合流 ↗）'
-                        : telemetry.inFreePlaza
-                          ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内自由走行（前後左右＆Rで駐車 / 出口↑へ）`
-                          : telemetry.inSaApron
-                            ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内（緑枠[P]で駐車 / 前方出口ゲートへ）`
-                            : telemetry.inJctRamp
-                              ? 'JCT高架分岐ランプ走行中（直進で5.0km連絡道へ！）'
-                              : telemetry.inIcRamp
-                                ? 'IC 出口ランプ進入中（料金所通過で一般道1kmへ！）'
-                                : telemetry.nextMilestoneType === 'jct'
-                                  ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で JCT分岐（5km走行可）`
-                                  : telemetry.nextMilestoneType === 'ic'
-                                    ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で IC出口（一般道1km走行可）`
-                                    : telemetry.nextMilestoneType === 'pa'
-                                      ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で PA入口`
-                                      : `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で SA入口`}
+                  : telemetry.inStoreInterior && telemetry.activeStoreNameJa
+                    ? `店内進入中：${telemetry.activeStoreNameJa}（構内・店内を自由に走行可能）`
+                    : telemetry.inIcLocal
+                      ? `一般道 1.0km 走行中（終点まで あと ${(telemetry.icLocalRemainingM / 1000).toFixed(2)}km）`
+                      : telemetry.inJctBranch
+                        ? `JCT連絡道 5.0km 走行中（終点まで あと ${(telemetry.jctBranchRemainingM / 1000).toFixed(2)}km）`
+                        : telemetry.inMergeLane
+                          ? '加速車線走行中（十分に加速して右の本線へ合流 ↗）'
+                          : telemetry.inFreePlaza
+                            ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内自由走行（前後左右＆Rで駐車 / 出口↑へ）`
+                            : telemetry.inSaApron
+                              ? `${telemetry.activeFacilityKind === 'pa' ? 'PA' : 'SA'} 構内（緑枠[P]で駐車 / 前方出口ゲートへ）`
+                              : telemetry.inJctRamp
+                                ? 'JCT高架分岐ランプ走行中（直進で5.0km連絡道へ！）'
+                                : telemetry.inIcRamp
+                                  ? 'IC 出口ランプ進入中（料金所通過で一般道1kmへ！）'
+                                  : telemetry.nextMilestoneType === 'jct'
+                                    ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で JCT分岐（5km走行可）`
+                                    : telemetry.nextMilestoneType === 'ic'
+                                      ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で IC出口（一般道1km走行可）`
+                                      : telemetry.nextMilestoneType === 'pa'
+                                        ? `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で PA入口`
+                                        : `↙ あと ${Math.max(10, Math.round(telemetry.nextMilestoneDistM / 10) * 10)}m で SA入口`}
             </div>
             <div className="text-xs sm:text-sm font-bold mt-0.5 flex items-center justify-between gap-2">
               <span>{telemetry.nextMilestoneName}</span>

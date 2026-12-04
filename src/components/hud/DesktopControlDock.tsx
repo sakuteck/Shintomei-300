@@ -3,6 +3,7 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  CloudLightning,
   CloudSun,
   MapPin,
   SlidersHorizontal,
@@ -49,6 +50,7 @@ export interface DesktopControlDockProps {
   activeFxCount: number;
   weatherMode: WeatherMode;
   liveWeatherLoading: boolean;
+  suddenWeatherEnabled: boolean;
   cameraMode: CameraMode;
   trafficDensity: TrafficDensity;
   paint: CarPaintId;
@@ -57,6 +59,7 @@ export interface DesktopControlDockProps {
   onToggleGraphicsFeature: (key: GraphicsFeatureKey) => void;
   onSelectWeather: (mode: WeatherMode) => void;
   onSyncGeoWeather: () => void;
+  onToggleSuddenWeather: () => void;
   onSelectCamera: (mode: CameraMode) => void;
   onSelectTraffic: (density: TrafficDensity) => void;
   onSelectPaint: (paint: CarPaintId) => void;
@@ -88,6 +91,7 @@ export const DesktopControlDock: React.FC<DesktopControlDockProps> = ({
   activeFxCount,
   weatherMode,
   liveWeatherLoading,
+  suddenWeatherEnabled,
   cameraMode,
   trafficDensity,
   paint,
@@ -96,6 +100,7 @@ export const DesktopControlDock: React.FC<DesktopControlDockProps> = ({
   onToggleGraphicsFeature,
   onSelectWeather,
   onSyncGeoWeather,
+  onToggleSuddenWeather,
   onSelectCamera,
   onSelectTraffic,
   onSelectPaint,
@@ -340,6 +345,19 @@ export const DesktopControlDock: React.FC<DesktopControlDockProps> = ({
                   <span>現在地</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={onToggleSuddenWeather}
+                title="突発気象（雷雨・ゲリラ豪雨・濃霧）オン/オフ"
+                className={`px-2 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                  suddenWeatherEnabled
+                    ? 'bg-amber-600/85 hover:bg-amber-500 text-white'
+                    : 'bg-slate-800/80 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <CloudLightning className="w-3 h-3 shrink-0" />
+                <span>雷雨:{suddenWeatherEnabled ? 'ON' : 'OFF'}</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-1 bg-[#05080f] p-1 rounded-lg border border-slate-800">

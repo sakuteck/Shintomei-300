@@ -37,6 +37,11 @@ import {
   sampleJctOverpassWorld,
 } from '../highwayWorld';
 import { PlayerCarRig } from '../models';
+import {
+  STORE_INTERIOR_SPECS,
+  findStoreSlotByUAndSide,
+  getStoreAnchorOffset,
+} from '../world/localStoreLayout';
 import { lightsOnIntensity } from './gpuAndEnvironment';
 import { PhysicsFrameResult, PlayerRuntimeState, TrafficVehicle } from './types';
 
@@ -65,6 +70,8 @@ export function createPlayerState(): PlayerRuntimeState {
     jctClearTriggeredForS: -9999,
     icLocalState: null,
     icTollPassedForS: -9999,
+    inStoreInterior: false,
+    activeStoreNameJa: '',
     smoothThrottle: 0,
     smoothBrake: 0,
     brakeHeat: 0,
@@ -191,7 +198,10 @@ export function syncPlayerCarTransform(
     player.inFreePlaza ||
     Boolean(
       player.icLocalState &&
-        (player.icLocalState.crossDir !== 0 || Math.abs(player.icLocalState.heading) > 0.04),
+        (player.icLocalState.crossDir !== 0 ||
+          Math.abs(player.icLocalState.heading) > 0.04 ||
+          player.laneOffset < -5.35 ||
+          player.laneOffset > 4.85),
     );
 
   player.wheelSpinAngle -= (player.speedMs / spec.WHEEL_RADIUS_M) * dt;
@@ -848,6 +858,8 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     }
   } else if (inLocalRoad && player.icLocalState) {
     const icState = player.icLocalState;
+    player.inStoreInterior = false;
+    player.activeStoreNameJa = '';
     const minLocalS = getIcLocalStartS() + 0.5;
     const steerAngleRad = -shapedSteer * (isBike ? 0.56 : 0.64);
     const effectiveWheelbase = isBike ? Math.max(2.05, spec.WHEELBASE_M) : spec.WHEELBASE_M;
@@ -969,6 +981,16 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       }
 
       const inTurnBox = Boolean(sigInfo && Math.abs(sigInfo.ds) <= 8.8);
+      const localStartS = getIcLocalStartS();
+      const uLocal = player.s - localStartS;
+      const onStoreApronSide =
+        player.laneOffset < -5.35
+          ? -1
+          : player.laneOffset > 4.85
+            ? 1
+            : 0;
+      const inStoreLotMode = !inTurnBox && onStoreApronSide !== 0;
+
       if (inTurnBox && sigInfo) {
         const yawRate = steerAngleRad * (player.speedMs / effectiveWheelbase) * 1.18;
         icState.heading += yawRate * dt;
@@ -1020,6 +1042,129 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
             handleBarrierCollisionSystem(player, input, world, audio, 1, dt, true);
           }
         }
+      } else if (inStoreLotMode) {
+        const yawRate = steerAngleRad * (player.speedMs / effectiveWheelbase) * 1.22;
+        icState.heading += yawRate * dt;
+        if (icState.heading > Math.PI) icState.heading -= Math.PI * 2;
+        if (icState.heading < -Math.PI) icState.heading += Math.PI * 2;
+
+        const roadLenFactor = Math.hypot(roadCenterDX(player.s), 1);
+        player.s = Math.max(
+          minLocalS,
+          player.s + (Math.cos(icState.heading) * player.speedMs * dt) / roadLenFactor,
+        );
+        player.laneOffset += -Math.sin(icState.heading) * player.speedMs * dt;
+        player.latVel = 0;
+
+        const uAfter = player.s - localStartS;
+        const lotSlot = findStoreSlotByUAndSide(uAfter, onStoreApronSide, 6.0);
+        if (lotSlot) {
+          const storeSpec = STORE_INTERIOR_SPECS[lotSlot.type];
+          const anchorOff = getStoreAnchorOffset(lotSlot.side);
+          let locX = -lotSlot.side * (player.laneOffset - anchorOff);
+          let locZ = lotSlot.side * (uAfter - lotSlot.uCenter);
+          const rCar = Math.max(0.75, spec.HALF_WIDTH_M * 0.92);
+          let hitObstacle = false;
+
+          if (locX < storeSpec.backWallX + rCar) {
+            locX = storeSpec.backWallX + rCar;
+            hitObstacle = true;
+          }
+          const maxLotZ = storeSpec.lotHalfZ - rCar;
+          if (locZ < -maxLotZ) {
+            locZ = -maxLotZ;
+            hitObstacle = true;
+          } else if (locZ > maxLotZ) {
+            locZ = maxLotZ;
+            hitObstacle = true;
+          }
+
+          if (locX > 13.4) {
+            const mouthZ = Math.max(2.0, lotSlot.halfSpanZ - 1.15 - rCar);
+            if (locZ < -mouthZ) {
+              locZ = -mouthZ;
+              hitObstacle = true;
+            } else if (locZ > mouthZ) {
+              locZ = mouthZ;
+              hitObstacle = true;
+            }
+          }
+
+          const resolveCircleVsAabb = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+            const qx = THREE.MathUtils.clamp(locX, minX, maxX);
+            const qz = THREE.MathUtils.clamp(locZ, minZ, maxZ);
+            const dx = locX - qx;
+            const dz = locZ - qz;
+            const distSq = dx * dx + dz * dz;
+            if (distSq >= rCar * rCar) return;
+            hitObstacle = true;
+            if (distSq > 1e-6) {
+              const dist = Math.sqrt(distSq);
+              const push = rCar - dist;
+              locX += (dx / dist) * push;
+              locZ += (dz / dist) * push;
+            } else {
+              const penLeft = Math.abs(locX - minX);
+              const penRight = Math.abs(maxX - locX);
+              const penNegZ = Math.abs(locZ - minZ);
+              const penPosZ = Math.abs(maxZ - locZ);
+              const minPen = Math.min(penLeft, penRight, penNegZ, penPosZ);
+              if (minPen === penLeft) locX = minX - rCar;
+              else if (minPen === penRight) locX = maxX + rCar;
+              else if (minPen === penNegZ) locZ = minZ - rCar;
+              else locZ = maxZ + rCar;
+            }
+          };
+
+          for (let ci = 0; ci < storeSpec.colliders.length; ci++) {
+            const box = storeSpec.colliders[ci];
+            resolveCircleVsAabb(box.minX, box.maxX, box.minZ, box.maxZ);
+          }
+
+          for (let pi = 0; pi < storeSpec.parkedCars.length; pi++) {
+            const pc = storeSpec.parkedCars[pi];
+            const isKei = pc.kind === 'kei';
+            const carHW = isKei ? 0.78 : 0.92;
+            const carHL = isKei ? 1.78 : 2.28;
+            const cosP = Math.abs(Math.cos(pc.rotY));
+            const sinP = Math.abs(Math.sin(pc.rotY));
+            const hx = cosP * carHW + sinP * carHL;
+            const hz = sinP * carHW + cosP * carHL;
+            resolveCircleVsAabb(pc.locX - hx, pc.locX + hx, pc.locZ - hz, pc.locZ + hz);
+          }
+
+          player.s = localStartS + lotSlot.uCenter + lotSlot.side * locZ;
+          player.laneOffset = anchorOff - lotSlot.side * locX;
+
+          if (hitObstacle && absSpeedMs > 1.8) {
+            const sev = Math.min(0.6, absSpeedMs / 16);
+            audio.playImpact(sev, 'curb');
+            player.cameraShake = Math.max(player.cameraShake, 0.12 + sev * 0.24);
+            player.impactPitchVel -= 0.75;
+            player.speedMs *= 0.65;
+          }
+
+          const insideBuilding =
+            locX <= storeSpec.facadeX - 0.15 &&
+            locX >= storeSpec.backWallX &&
+            Math.abs(locZ) <= storeSpec.sideWallHalfZ;
+          player.inStoreInterior = insideBuilding;
+          player.activeStoreNameJa = insideBuilding ? storeSpec.nameJa : '';
+
+          if (insideBuilding) {
+            const storeKey = `store-${lotSlot.uCenter}-${lotSlot.side}`;
+            if (player.lastAnnouncedMilestoneId !== storeKey) {
+              player.lastAnnouncedMilestoneId = storeKey;
+              pushSafetyBanner({
+                title: `【${storeSpec.nameJa}（${storeSpec.categoryJa}）店内進入】`,
+                body: '店内の売り場やカウンターの合間を通過・Uターンできます！',
+                tone: 'humor',
+              });
+            }
+          }
+        } else {
+          player.laneOffset = onStoreApronSide < 0 ? -5.3 : 4.8;
+        }
       } else {
         icState.heading = THREE.MathUtils.damp(icState.heading, 0, 9.5, dt);
         const maxLatSpeed =
@@ -1044,11 +1189,31 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
         const leftBound = -5.45 + spec.HALF_WIDTH_M;
         const rightBound = 4.95 - spec.HALF_WIDTH_M;
         if (player.laneOffset < leftBound) {
-          player.laneOffset = leftBound;
-          handleBarrierCollisionSystem(player, input, world, audio, -1, dt, true);
+          const apronSlotL = findStoreSlotByUAndSide(uLocal, -1, -1.2);
+          if (apronSlotL) {
+            player.laneOffset = -5.42;
+            icState.heading = THREE.MathUtils.clamp(
+              -player.latVel / Math.max(4, absSpeedMs),
+              0.22,
+              0.75,
+            );
+          } else {
+            player.laneOffset = leftBound;
+            handleBarrierCollisionSystem(player, input, world, audio, -1, dt, true);
+          }
         } else if (player.laneOffset > rightBound) {
-          player.laneOffset = rightBound;
-          handleBarrierCollisionSystem(player, input, world, audio, 1, dt, true);
+          const apronSlotR = findStoreSlotByUAndSide(uLocal, 1, -1.2);
+          if (apronSlotR) {
+            player.laneOffset = 4.92;
+            icState.heading = THREE.MathUtils.clamp(
+              -player.latVel / Math.max(4, absSpeedMs),
+              -0.75,
+              -0.22,
+            );
+          } else {
+            player.laneOffset = rightBound;
+            handleBarrierCollisionSystem(player, input, world, audio, 1, dt, true);
+          }
         }
       }
 
@@ -1057,6 +1222,8 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       }
     }
   } else {
+    player.inStoreInterior = false;
+    player.activeStoreNameJa = '';
     const highSpeedStab = isBike
       ? THREE.MathUtils.lerp(1.0, 0.76, THREE.MathUtils.clamp((curAbsKmh - 100) / 200, 0, 1))
       : THREE.MathUtils.lerp(1.0, 0.66, THREE.MathUtils.clamp((curAbsKmh - 60) / 240, 0, 1));

@@ -136,6 +136,7 @@ function buildSmoothNineColumns(
   terS: number,
   flatMask: number,
   baseY: number,
+  flatInnerCol = false,
 ): { x9: number[]; y9: number[] } {
   const x9: number[] = new Array(9);
   const y9: number[] = new Array(9);
@@ -147,6 +148,11 @@ function buildSmoothNineColumns(
     const tMid = i === 0 ? 0.46 : 0.5;
     const xm = THREE.MathUtils.lerp(xs[i], xs[i + 1], tMid);
     const ymLin = THREE.MathUtils.lerp(ys[i], ys[i + 1], tMid);
+    if (flatInnerCol && i === 0) {
+      x9[1] = xm;
+      y9[1] = ymLin;
+      continue;
+    }
     const distScale = i === 0 ? 0.25 : i === 1 ? 0.65 : i === 2 ? 0.95 : 0.45;
     const ridgeWave =
       (Math.sin(terS * 0.017 + xm * 0.031) * 0.72 + Math.cos(terS * 0.009 - xm * 0.018) * 0.48) *
@@ -175,34 +181,35 @@ export function computeTerrainCrossProfile(terS: number, branchS0: number): Terr
     let crossFlatW = 0;
     for (let i = 0; i < IC_LOCAL_SIG_DISTANCES.length; i++) {
       const dist = IC_LOCAL_SIG_DISTANCES[i];
-      const w = 1 - smoothstep(14, 34, Math.abs(u - dist));
+      const w = 1 - smoothstep(22, 62, Math.abs(u - dist));
       if (w > crossFlatW) crossFlatW = w;
     }
 
-    const hillL = 2.8 + 2.2 * Math.sin(terS * 0.014);
-    const hillR = 2.6 + 2.0 * Math.cos(terS * 0.012);
-    const farL = 12 + 8 * Math.sin(terS * 0.005);
-    const farR = 12 + 8 * Math.cos(terS * 0.0045);
+    const hillL = 1.6 + 1.0 * Math.sin(terS * 0.011);
+    const hillR = 1.5 + 0.95 * Math.cos(terS * 0.01);
+    const farL = 6.2 + 3.2 * Math.sin(terS * 0.0045);
+    const farR = 6.2 + 3.2 * Math.cos(terS * 0.004);
 
-    const lx: [number, number, number, number, number] = [-7.85, -36, -98, -226, -470];
+    const terraceY = THREE.MathUtils.lerp(tcy - 0.05, tcy - 0.12, crossFlatW);
+    const lx: [number, number, number, number, number] = [-7.85, -42, -108, -230, -470];
     const ly: [number, number, number, number, number] = [
-      THREE.MathUtils.lerp(tcy - 0.06, tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(tcy + hillL * 0.4, tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(tcy + hillL * 1.1, tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(Math.max(-18, tcy + farL), tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(-32, tcy - 12, crossFlatW),
+      terraceY,
+      terraceY,
+      THREE.MathUtils.lerp(tcy + hillL * 0.85, tcy - 0.12, crossFlatW),
+      THREE.MathUtils.lerp(Math.max(-18, tcy + farL), tcy - 0.12, crossFlatW),
+      THREE.MathUtils.lerp(-28, tcy - 12, crossFlatW),
     ];
-    const rx: [number, number, number, number, number] = [7.35, 36, 98, 226, 480];
+    const rx: [number, number, number, number, number] = [7.35, 42, 108, 230, 480];
     const ry: [number, number, number, number, number] = [
-      THREE.MathUtils.lerp(tcy - 0.06, tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(tcy + hillR * 0.4, tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(tcy + hillR * 1.1, tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(Math.max(-18, tcy + farR), tcy - 0.14, crossFlatW),
-      THREE.MathUtils.lerp(-32, tcy - 12, crossFlatW),
+      terraceY,
+      terraceY,
+      THREE.MathUtils.lerp(tcy + hillR * 0.85, tcy - 0.12, crossFlatW),
+      THREE.MathUtils.lerp(Math.max(-18, tcy + farR), tcy - 0.12, crossFlatW),
+      THREE.MathUtils.lerp(-28, tcy - 12, crossFlatW),
     ];
 
-    const l9 = buildSmoothNineColumns(lx, ly, terS, crossFlatW, tcy);
-    const r9 = buildSmoothNineColumns(rx, ry, terS, crossFlatW, tcy);
+    const l9 = buildSmoothNineColumns(lx, ly, terS, crossFlatW, tcy, true);
+    const r9 = buildSmoothNineColumns(rx, ry, terS, crossFlatW, tcy, true);
 
     return {
       tcx,

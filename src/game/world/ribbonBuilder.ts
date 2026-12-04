@@ -7,6 +7,11 @@ import {
   SHIN_TOMEI_ROUTE,
 } from '../constants';
 import {
+  LOCAL_STORE_SLOTS,
+  STORE_INTERIOR_SPECS,
+  getStoreAnchorOffset,
+} from './localStoreLayout';
+import {
   getActiveIcLocal,
   getActiveIcLocalAnchor,
   getActiveJctBranch,
@@ -15,7 +20,7 @@ import {
   getJctBranchEndS,
   getMilestoneNear,
   getUrbanDensityAt,
-  isIcLocalCurbGap,
+  isIcLocalCurbGapSide,
   isSoundBarrierAt,
   isTunnelAt,
   mainRoadCenterDX,
@@ -59,6 +64,8 @@ const setActiveCount = (mesh: THREE.InstancedMesh, activeCount: number, hasColor
 const FACTORY_BLOCK_PALETTE = [0xd4dce6, 0xcbd5e1, 0xd8e2ec, 0xe2e8f0] as const;
 const MANSION_BLOCK_PALETTE = [0xefeae2, 0xe5dfd5, 0xddd9d3, 0xe8e2d9, 0xd8dee6] as const;
 const TOWER_BLOCK_PALETTE = [0xcad9ec, 0xd6e2ef, 0xbdd0e6, 0xdfe7f2] as const;
+const HOUSE_CARPORT_COLORS = [0xf1f5f9, 0x334155, 0x1e3a8a, 0xd1d5db, 0x7f1d1d, 0x0f172a] as const;
+const _parkedUsed = new Uint8Array(64);
 
 export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number): void {
   const startSeg = baseSeg - EXPRESSWAY.VISIBLE_SEGMENTS_BEHIND;
@@ -163,8 +170,46 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
   };
 
   let localPoleIdx = 0;
-  const localHouseIdx: [number, number, number] = [0, 0, 0];
+  const localHouseIdx: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+  const localStoreIdx: [number, number, number, number, number] = [0, 0, 0, 0, 0];
   for (const sig of assets.localSignalPool) sig.visible = false;
+  _parkedUsed.fill(0);
+  for (let p = 0; p < assets.localParkedCarPool.length; p++) {
+    assets.localParkedCarPool[p].rig.root.visible = false;
+  }
+
+  const placeLocalParkedCar = (
+    kind: 'kei' | 'sedan' | 'sports' | 'truck',
+    colorHex: number,
+    wx: number,
+    wy: number,
+    wz: number,
+    rotY: number,
+  ): void => {
+    const pool = assets.localParkedCarPool;
+    let chosenIdx = -1;
+    for (let i = 0; i < pool.length; i++) {
+      if (!_parkedUsed[i] && pool[i].kind === kind) {
+        chosenIdx = i;
+        break;
+      }
+    }
+    if (chosenIdx < 0) {
+      for (let i = 0; i < pool.length; i++) {
+        if (!_parkedUsed[i]) {
+          chosenIdx = i;
+          break;
+        }
+      }
+    }
+    if (chosenIdx < 0) return;
+    _parkedUsed[chosenIdx] = 1;
+    const rig = pool[chosenIdx].rig;
+    rig.root.visible = true;
+    rig.root.position.set(wx, wy, wz);
+    rig.root.rotation.set(0, rotY, 0);
+    rig.bodyPaintMat?.color.setHex(colorHex);
+  };
 
   const activeIcLocalMilestone = getActiveIcLocal();
   const activeIcLocalAnchor = getActiveIcLocalAnchor();
@@ -472,7 +517,8 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
     grIslandUv.setXY(mIdx + 2, vCoord, 0.8);
     grIslandUv.setXY(mIdx + 3, vCoord, 0);
 
-    const inLocalGap = inLocalRoad && isIcLocalCurbGap(roadS);
+    const inLocalGapL = inLocalRoad && isIcLocalCurbGapSide(roadS, -1);
+    const inLocalGapR = inLocalRoad && isIcLocalCurbGapSide(roadS, 1);
     const grLeftX = inLocalRoad
       ? -5.68
       : prof.rampCollapsed
@@ -496,9 +542,9 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             : rampY > 1.2 || cy > 1.2
               ? 1.54
               : 1.38;
-    if (prof.rampCollapsed || inLocalGap) {
+    if (prof.rampCollapsed || inLocalGapL) {
       for (let k = 0; k < 4; k++) {
-        grLPos.setXYZ(mIdx + k, cx + rightX * grLeftX, (inLocalGap ? cy : rampY) - 0.38, z + rightZ * grLeftX);
+        grLPos.setXYZ(mIdx + k, cx + rightX * grLeftX, (inLocalGapL ? cy : rampY) - 0.38, z + rightZ * grLeftX);
       }
     } else {
       const halfBaseL = inLocalRoad ? 0.14 : 0.28;
@@ -521,7 +567,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
     const wallHR = inLocalRoad ? 0.28 : inTunRow ? 1.18 : cy > 1.2 ? 1.54 : 1.38;
     const halfBaseR = inLocalRoad ? 0.14 : 0.28;
     const halfTopR = inLocalRoad ? 0.1 : 0.14;
-    if (inLocalGap) {
+    if (inLocalGapR) {
       for (let k = 0; k < 4; k++) {
         grRPos.setXYZ(mIdx + k, cx + rightX * grRightX, cy - 0.38, z + rightZ * grRightX);
       }
@@ -576,9 +622,10 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
       const urbanW = propActive ? getUrbanDensityAt(midS) : 0;
       const midProf = getFacilityProfileAt(midS);
       const midInRamp = midProf.hasRamp && midProf.outerX < -9.2;
-      const jctNearProp = !activeJctBranchMilestone && !inLocalRoad ? getMilestoneNear(midS, 680, 'jct') : null;
+      const jctNearProp = !activeJctBranchMilestone && !inLocalRoad ? getMilestoneNear(midS, 450, 'jct') : null;
       const jctRightTreeBlock =
         !activeJctBranchMilestone && !inLocalRoad ? getMilestoneNear(midS, 1340, 'jct') : null;
+      const jctDs = jctNearProp ? jctNearProp.ds : 9999;
 
       let cachedMidProf: TerrainCrossProfile | null = null;
       const getMidProf = (): TerrainCrossProfile => {
@@ -687,9 +734,9 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         const uFrac3 = (hashU * 5.33) % 1;
         const blockId = Math.floor(Math.max(0, midS) / 110);
 
-        const cityLeftBlocked = midInRamp || Boolean(midProf.milestone) || Boolean(jctNearProp);
-        const cityRightBlocked =
-          Boolean(jctNearProp) || (jctRightTreeBlock !== null && jctRightTreeBlock.ds > -320 && jctRightTreeBlock.ds < 1340);
+        const cityLeftBlocked = midInRamp || Boolean(midProf.milestone) || (jctDs > -140 && jctDs < 165);
+        const cityRightBlocked = jctDs > -140 && jctDs < 215;
+        const jctRightInnerCap = jctDs >= 215 && jctDs < 440;
 
         const cityFacMax = getMaxCount(assets.cityFactoryMesh);
         const cityManMax = getMaxCount(assets.cityMansionMesh);
@@ -728,7 +775,8 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             }
           }
 
-          const offFar = sign * ((isLeft ? 74 : 84) + uFrac2 * 38);
+          const rawFarDist = (isLeft ? 74 : 84) + uFrac2 * 38;
+          const offFar = sign * (jctRightInnerCap && !isLeft ? Math.min(96, rawFarDist) : rawFarDist);
           const hitFar = sampleProfileYAndSlope(arrX, arrY, offFar, isLeft);
           if (hitFar.y >= profB.tcy - 14 && Math.abs(hitFar.slope) < 0.65) {
             if (uFrac3 > 0.42 && cityTowIdx < cityTowMax) {
@@ -766,53 +814,168 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         return false;
       };
 
-      if (visibleLargeProp && inLocalRoad && midS >= branchS0 + 18) {
-        if (visibleLaneProp && segIndex % 6 === 0 && !nearLocalSignal(midS, 20) && localPoleIdx + 2 <= getMaxCount(assets.localPoleMesh)) {
-          _dummy.position.set(cx + rightX * -7.35, cy, z + rightZ * -7.35);
-          _dummy.rotation.set(0, yaw, 0);
-          _dummy.scale.set(1, 1, 1);
-          _dummy.updateMatrix();
-          assets.localPoleMesh.setMatrixAt(localPoleIdx++, _dummy.matrix);
+      if (inLocalRoad && midS >= branchS0 + 20) {
+        const uLocal = midS - branchS0;
+        const visibleStoreProp = r >= Math.max(0, behindPropCutoff - 3);
 
-          _dummy.position.set(cx + rightX * 6.85, cy, z + rightZ * 6.85);
-          _dummy.rotation.set(0, yaw + Math.PI, 0);
-          _dummy.updateMatrix();
-          assets.localPoleMesh.setMatrixAt(localPoleIdx++, _dummy.matrix);
+        const isStoreZone = (uVal: number, side: -1 | 1, padM: number): boolean => {
+          for (let si = 0; si < LOCAL_STORE_SLOTS.length; si++) {
+            const sl = LOCAL_STORE_SLOTS[si];
+            if (sl.side === side && Math.abs(uVal - sl.uCenter) < sl.halfSpanZ + padM) return true;
+          }
+          return false;
+        };
+
+        const visibleParkedCar = r >= behindPropCutoff - 2 && r <= behindPropCutoff + 48;
+
+        if (visibleStoreProp && uLocal <= 985) {
+          for (let si = 0; si < LOCAL_STORE_SLOTS.length; si++) {
+            const slot = LOCAL_STORE_SLOTS[si];
+            if (uLocal >= slot.uCenter - 2.5 && uLocal < slot.uCenter + 2.5) {
+              const sMesh = assets.localStoreMeshes[slot.type];
+              const siMesh = assets.localStoreInteriorMeshes[slot.type];
+              const sgMesh = assets.localStoreGlassMeshes[slot.type];
+              if (sMesh && localStoreIdx[slot.type] < getMaxCount(sMesh)) {
+                const sProf = getMidProf();
+                const sOff = getStoreAnchorOffset(slot.side);
+                const hitS = sampleProfileYAndSlope(
+                  slot.side < 0 ? sProf.lx : sProf.rx,
+                  slot.side < 0 ? sProf.ly : sProf.ry,
+                  sOff,
+                  slot.side < 0,
+                );
+                const groundY = Math.min(midY - 0.03, hitS.y + 0.02);
+                const storePosX = sProf.tcx + sProf.tRightX * sOff;
+                const storePosZ = -midS + sProf.tRightZ * sOff;
+                const storeYaw = slot.side < 0 ? yaw : yaw + Math.PI;
+                _dummy.position.set(storePosX, groundY, storePosZ);
+                _dummy.rotation.set(0, storeYaw, 0);
+                _dummy.scale.set(1, 1, 1);
+                _dummy.updateMatrix();
+                const instIdx = localStoreIdx[slot.type]++;
+                sMesh.setMatrixAt(instIdx, _dummy.matrix);
+                siMesh?.setMatrixAt(instIdx, _dummy.matrix);
+                sgMesh?.setMatrixAt(instIdx, _dummy.matrix);
+
+                if (visibleParkedCar) {
+                  const spec = STORE_INTERIOR_SPECS[slot.type];
+                  const cosS = Math.cos(storeYaw);
+                  const sinS = Math.sin(storeYaw);
+                  for (let pi = 0; pi < spec.parkedCars.length; pi++) {
+                    const pc = spec.parkedCars[pi];
+                    const wx = storePosX + cosS * pc.locX + sinS * pc.locZ;
+                    const wz = storePosZ - sinS * pc.locX + cosS * pc.locZ;
+                    placeLocalParkedCar(pc.kind, pc.colorHex, wx, groundY + 0.02, wz, storeYaw + pc.rotY);
+                  }
+                }
+              }
+            }
+          }
         }
-        if (segIndex % 3 === 0 && !nearLocalSignal(midS, 24)) {
+
+        if (visibleLargeProp && visibleLaneProp && segIndex % 6 === 0 && !nearLocalSignal(midS, 20)) {
+          if (!isStoreZone(uLocal, -1, -2) && localPoleIdx < getMaxCount(assets.localPoleMesh)) {
+            _dummy.position.set(cx + rightX * -7.35, cy, z + rightZ * -7.35);
+            _dummy.rotation.set(0, yaw, 0);
+            _dummy.scale.set(1, 1, 1);
+            _dummy.updateMatrix();
+            assets.localPoleMesh.setMatrixAt(localPoleIdx++, _dummy.matrix);
+          }
+          if (!isStoreZone(uLocal, 1, -2) && localPoleIdx < getMaxCount(assets.localPoleMesh)) {
+            _dummy.position.set(cx + rightX * 6.85, cy, z + rightZ * 6.85);
+            _dummy.rotation.set(0, yaw + Math.PI, 0);
+            _dummy.updateMatrix();
+            assets.localPoleMesh.setMatrixAt(localPoleIdx++, _dummy.matrix);
+          }
+        }
+
+        if (visibleLargeProp && segIndex % 3 === 0 && !nearLocalSignal(midS, 29) && uLocal >= 24 && uLocal <= 976) {
+          const lotNum = Math.floor(segIndex / 3);
           const hashB = Math.abs(Math.sin(segIndex * 7.13) * 43758.5);
           const hProf = getMidProf();
-          const lType = Math.floor(hashB) % 3;
-          const rType = (lType + 1 + (Math.floor(hashB * 3) % 2)) % 3;
-          const lSideOff = -14.8 - (hashB % 2.4);
-          const rSideOff = 14.3 + ((hashB * 3.1) % 2.4);
 
-          const lMesh = assets.localBuildingMeshes[lType];
-          if (lMesh && localHouseIdx[lType] < getMaxCount(lMesh)) {
-            const hitL = sampleProfileYAndSlope(hProf.lx, hProf.ly, lSideOff, true);
-            const groundY = Math.max(midY - 0.1, hitL.y - 0.08);
-            const sx = 0.94 + (hashB % 0.14);
-            const sy = 0.92 + ((hashB * 1.7) % 0.18);
-            const sz = 0.94 + ((hashB * 2.3) % 0.16);
-            _dummy.position.set(hProf.tcx + hProf.tRightX * lSideOff, groundY, -midS + hProf.tRightZ * lSideOff);
-            _dummy.rotation.set(0, yaw, 0);
-            _dummy.scale.set(sx, sy, sz);
-            _dummy.updateMatrix();
-            lMesh.setMatrixAt(localHouseIdx[lType]++, _dummy.matrix);
+          const pickHouseType = (seed: number, isApartTurn: boolean, nearCross: boolean): number => {
+            if (isApartTurn) return 5;
+            if (nearCross && seed % 3 === 0) return 2;
+            const rMod = seed % 11;
+            if (rMod <= 2) return 0; // modern
+            if (rMod <= 4) return 3; // hipped
+            if (rMod <= 6) return 4; // cube
+            if (rMod <= 8) return 1; // trad
+            return 2; // neighborhood shop-house
+          };
+
+          const nearCrossHub = nearLocalSignal(midS, 52);
+
+          if (!isStoreZone(uLocal, -1, 7.5)) {
+            const lType = pickHouseType(Math.floor(hashB), lotNum % 5 === 2, nearCrossHub);
+            const lMesh = assets.localBuildingMeshes[lType];
+            if (lMesh && localHouseIdx[lType] < getMaxCount(lMesh)) {
+              const lSideOff = -14.6 - (hashB % 1.4);
+              const hitL = sampleProfileYAndSlope(hProf.lx, hProf.ly, lSideOff, true);
+              const groundY = Math.min(midY - 0.03, hitL.y + 0.01);
+              const sx = 0.95 + (hashB % 0.1);
+              const sy = 0.94 + ((hashB * 1.7) % 0.14);
+              const sz = lType === 5 ? 0.96 : 0.95 + ((hashB * 2.3) % 0.1);
+              const hx = hProf.tcx + hProf.tRightX * lSideOff;
+              const hz = -midS + hProf.tRightZ * lSideOff;
+              _dummy.position.set(hx, groundY, hz);
+              _dummy.rotation.set(0, yaw, 0);
+              _dummy.scale.set(sx, sy, sz);
+              _dummy.updateMatrix();
+              lMesh.setMatrixAt(localHouseIdx[lType]++, _dummy.matrix);
+
+              if (lType === 3 && visibleParkedCar) {
+                const cosH = Math.cos(yaw);
+                const sinH = Math.sin(yaw);
+                const lx = 1.65 * sx;
+                const lz = 3.9 * sz;
+                placeLocalParkedCar(
+                  lotNum % 2 === 0 ? 'kei' : 'sedan',
+                  HOUSE_CARPORT_COLORS[lotNum % HOUSE_CARPORT_COLORS.length],
+                  hx + cosH * lx + sinH * lz,
+                  groundY + 0.02,
+                  hz - sinH * lx + cosH * lz,
+                  yaw + (lotNum % 2 === 0 ? Math.PI * 0.5 : -Math.PI * 0.5),
+                );
+              }
+            }
           }
 
-          const rMesh = assets.localBuildingMeshes[rType];
-          if (rMesh && localHouseIdx[rType] < getMaxCount(rMesh)) {
-            const hitR = sampleProfileYAndSlope(hProf.rx, hProf.ry, rSideOff, false);
-            const groundY = Math.max(midY - 0.1, hitR.y - 0.08);
-            const sx = 0.94 + ((hashB * 1.3) % 0.14);
-            const sy = 0.92 + ((hashB * 2.9) % 0.18);
-            const sz = 0.94 + ((hashB * 1.9) % 0.16);
-            _dummy.position.set(hProf.tcx + hProf.tRightX * rSideOff, groundY, -midS + hProf.tRightZ * rSideOff);
-            _dummy.rotation.set(0, yaw + Math.PI, 0);
-            _dummy.scale.set(sx, sy, sz);
-            _dummy.updateMatrix();
-            rMesh.setMatrixAt(localHouseIdx[rType]++, _dummy.matrix);
+          if (!isStoreZone(uLocal, 1, 7.5)) {
+            const rType = pickHouseType(Math.floor(hashB * 3.17) + 4, (lotNum + 2) % 5 === 3, nearCrossHub);
+            const rMesh = assets.localBuildingMeshes[rType];
+            if (rMesh && localHouseIdx[rType] < getMaxCount(rMesh)) {
+              const rSideOff = 14.1 + ((hashB * 3.1) % 1.4);
+              const hitR = sampleProfileYAndSlope(hProf.rx, hProf.ry, rSideOff, false);
+              const groundY = Math.min(midY - 0.03, hitR.y + 0.01);
+              const sx = 0.95 + ((hashB * 1.3) % 0.1);
+              const sy = 0.94 + ((hashB * 2.9) % 0.14);
+              const sz = rType === 5 ? 0.96 : 0.95 + ((hashB * 1.9) % 0.1);
+              const hx = hProf.tcx + hProf.tRightX * rSideOff;
+              const hz = -midS + hProf.tRightZ * rSideOff;
+              const hYawR = yaw + Math.PI;
+              _dummy.position.set(hx, groundY, hz);
+              _dummy.rotation.set(0, hYawR, 0);
+              _dummy.scale.set(sx, sy, sz);
+              _dummy.updateMatrix();
+              rMesh.setMatrixAt(localHouseIdx[rType]++, _dummy.matrix);
+
+              if (rType === 3 && visibleParkedCar) {
+                const cosH = Math.cos(hYawR);
+                const sinH = Math.sin(hYawR);
+                const lx = 1.65 * sx;
+                const lz = 3.9 * sz;
+                placeLocalParkedCar(
+                  (lotNum + 1) % 2 === 0 ? 'kei' : 'sedan',
+                  HOUSE_CARPORT_COLORS[(lotNum + 3) % HOUSE_CARPORT_COLORS.length],
+                  hx + cosH * lx + sinH * lz,
+                  groundY + 0.02,
+                  hz - sinH * lx + cosH * lz,
+                  hYawR + (lotNum % 2 === 0 ? -Math.PI * 0.5 : Math.PI * 0.5),
+                );
+              }
+            }
           }
         }
       }
@@ -944,9 +1107,9 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         if (!skipLeftTrees) {
           for (let k = 0; k < 3; k++) {
             const treeS = midS - (k - 1) * 6.8;
-            if (nearLocalSignal(treeS, 26)) continue;
+            if (nearLocalSignal(treeS, 28)) continue;
             const treeProf = k === 1 ? getMidProf() : computeTerrainCrossProfile(treeS, branchS0);
-            const off = (inLocalRoad ? -23.5 : -17.5) - frac1 * 18 - k * 12.0;
+            const off = (inLocalRoad ? -43.5 : -17.5) - frac1 * 18 - k * 12.0;
             if (urbanW > 0.35 && Math.abs(off) < 135) continue;
             if (treeProf.surugaW > 0.25 || off > Math.min(treeProf.lx[0] - 4.0, -15.0)) continue;
             const hit = sampleProfileYAndSlope(treeProf.lx, treeProf.ly, off, true);
@@ -966,9 +1129,9 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
         if (!skipRightTrees) {
           for (let k = 0; k < 3; k++) {
             const treeS = midS - (k - 1) * 7.2;
-            if (nearLocalSignal(treeS, 26)) continue;
+            if (nearLocalSignal(treeS, 28)) continue;
             const treeProf = k === 1 ? getMidProf() : computeTerrainCrossProfile(treeS, branchS0);
-            const off = (inLocalRoad ? 22.5 : 31.0) + frac2 * 18 + k * 12.0;
+            const off = (inLocalRoad ? 43.0 : 31.0) + frac2 * 18 + k * 12.0;
             if (urbanW > 0.35 && off < 142) continue;
             if (off < treeProf.rx[0] + 4.0) continue;
             const hit = sampleProfileYAndSlope(treeProf.rx, treeProf.ry, off, false);
@@ -1004,6 +1167,9 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
   setActiveCount(assets.pylonMesh, pylonIdx);
   setActiveCount(assets.localPoleMesh, localPoleIdx);
   assets.localBuildingMeshes.forEach((hm, idx) => setActiveCount(hm, localHouseIdx[idx]));
+  assets.localStoreMeshes.forEach((sm, idx) => setActiveCount(sm, localStoreIdx[idx]));
+  assets.localStoreInteriorMeshes.forEach((sim, idx) => setActiveCount(sim, localStoreIdx[idx]));
+  assets.localStoreGlassMeshes.forEach((sgm, idx) => setActiveCount(sgm, localStoreIdx[idx]));
   const computeSmoothTerrainNormals = (
     posAttr: THREE.BufferAttribute,
     normAttr: THREE.BufferAttribute,
@@ -1154,3 +1320,80 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
     }
   }
 }
+
+export function rebuildFarCitySkyline(assets: WorldSceneryAssets, playerS: number): void {
+  if (getActiveIcLocal() || getActiveJctBranch()) {
+    setActiveCount(assets.farCityMesh, 0);
+    return;
+  }
+
+  const maxCount = getMaxCount(assets.farCityMesh);
+  let idx = 0;
+
+  // Fill outer skyline flanks alongside near ribbon (260..640m ahead) and full corridor horizon (640..1860m ahead)
+  const nearAheadStart = Math.max(240, Math.floor((playerS + 240) / 56) * 56);
+  const horizonEnd = Math.min(ROUTE_TOTAL_LENGTH_M + 400, playerS + 1860);
+
+  for (let s = nearAheadStart; s <= horizonEnd && idx < maxCount; s += 56) {
+    const urbanW = getUrbanDensityAt(s);
+    if (urbanW <= 0.14 || isTunnelAt(s)) continue;
+
+    const dx = roadCenterDX(s);
+    const lenXZ = Math.hypot(dx, 1);
+    const rX = 1 / lenXZ;
+    const rZ = dx / lenXZ;
+    const cx = roadCenterX(s);
+    const baseY = roadElevationY(s) - 7.5;
+    const yaw = -Math.atan2(dx, 1);
+
+    const isBeyondNearRibbon = s >= playerS + 640;
+    const jct = getMilestoneNear(s, 450, 'jct');
+    const jctDs = jct ? jct.ds : 9999;
+
+    const hash = Math.abs(Math.sin(s * 0.137 + 1.9) * 43758.54);
+    const f1 = hash - Math.floor(hash);
+    const f2 = (hash * 3.17) % 1;
+    const f3 = (hash * 7.41) % 1;
+    const blockTheme = Math.floor(s / 140) % TOWER_BLOCK_PALETTE.length;
+
+    const placeFarTower = (sideSign: -1 | 1, latDist: number, heightScale: number, tierVar: number) => {
+      if (idx >= maxCount) return;
+      const wX = 15 + tierVar * 12;
+      const wZ = 15 + ((tierVar * 1.7) % 1) * 12;
+      const hY = (24 + tierVar * 56) * heightScale * urbanW;
+      const off = sideSign * latDist;
+      _dummy.position.set(cx + rX * off, baseY, -s + rZ * off);
+      _dummy.rotation.set(0, yaw + (tierVar > 0.5 ? Math.PI * 0.5 : 0), 0);
+      _dummy.scale.set(wX, hY, wZ);
+      _dummy.updateMatrix();
+      assets.farCityMesh.setMatrixAt(idx, _dummy.matrix);
+
+      const palette = tierVar > 0.42 ? TOWER_BLOCK_PALETTE : MANSION_BLOCK_PALETTE;
+      const shade = 0.88 + (idx % 5) * 0.03;
+      _cityTint.setHex(palette[(blockTheme + (sideSign < 0 ? 0 : 1)) % palette.length]).multiplyScalar(shade);
+      assets.farCityMesh.setColorAt(idx, _cityTint);
+      idx++;
+    };
+
+    // Left outer skyline bank (always clear for s >= 240m or outer flanks)
+    const leftOuterAllowed = jctDs < -120 || jctDs > 190;
+    if (leftOuterAllowed) {
+      placeFarTower(-1, 142 + f1 * 95, 0.85 + f2 * 0.45, f3);
+      if (isBeyondNearRibbon) {
+        placeFarTower(-1, 48 + f2 * 64, 0.72 + f3 * 0.42, (f1 + 0.37) % 1);
+      }
+    }
+
+    // Right outer skyline bank (keep well outside Tier 1 / oncoming JCT ramps when s < 440)
+    const rightOuterAllowed = jctDs < -120 || jctDs > 430;
+    if (rightOuterAllowed) {
+      placeFarTower(1, 146 + f2 * 98, 0.88 + f3 * 0.48, f1);
+      if (isBeyondNearRibbon) {
+        placeFarTower(1, 52 + f3 * 68, 0.75 + f1 * 0.45, (f2 + 0.51) % 1);
+      }
+    }
+  }
+
+  setActiveCount(assets.farCityMesh, idx, true);
+}
+

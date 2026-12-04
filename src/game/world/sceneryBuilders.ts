@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EXPRESSWAY, FacilityStyleId } from '../constants';
+import { TrafficArchetype } from '../../types/game';
 import {
   createGantryStructure,
   createGoreNoseAssembly,
@@ -9,10 +10,14 @@ import {
   createJctBranchEndGate,
   createJctOverpass,
   createKakegawaPaComplex,
+  createLocalHousePrototypes,
+  createLocalStorePrototypes,
   createShimizuPaComplex,
   createShizuokaSaComplex,
   createStreetLampGeos,
   createSurugaSaComplex,
+  createTrafficCar,
+  TrafficCarRig,
 } from '../models';
 import { ProceduralTexturePack } from '../textures';
 import {
@@ -76,10 +81,17 @@ export interface WorldSceneryAssets {
   localSignalPool: THREE.Group[];
   localPoleMesh: THREE.InstancedMesh;
   localBuildingMeshes: THREE.InstancedMesh[];
+  localStoreMeshes: THREE.InstancedMesh[];
+  localStoreInteriorMeshes: THREE.InstancedMesh[];
+  localStoreGlassMeshes: THREE.InstancedMesh[];
+  localParkedCarPool: Array<{ kind: 'kei' | 'sedan' | 'sports' | 'truck'; rig: TrafficCarRig }>;
+  crossHouseMats: THREE.MeshStandardMaterial[];
 
   cityFactoryMesh: THREE.InstancedMesh;
   cityMansionMesh: THREE.InstancedMesh;
   cityTowerMesh: THREE.InstancedMesh;
+  farCityMesh: THREE.InstancedMesh;
+  farCityMat: THREE.MeshLambertMaterial;
 
   gantries: GantryEntry[];
   lampPoleMesh: THREE.InstancedMesh;
@@ -777,188 +789,8 @@ if (uUltraTerrainFx > 0.5) {
   localPoleMesh.visible = false;
   scene.add(localPoleMesh);
 
-  const makeMappedBox = (
-    w: number,
-    h: number,
-    d: number,
-    x: number,
-    y: number,
-    z: number,
-    u0: number,
-    u1: number,
-    v0: number,
-    v1: number,
-    rx = 0,
-    ry = 0,
-    rz = 0,
-  ): THREE.BufferGeometry => {
-    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
-    const uv = g.attributes.uv as THREE.BufferAttribute;
-    const du = u1 - u0;
-    const dv = v1 - v0;
-    for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, u0 + uv.getX(i) * du, v0 + uv.getY(i) * dv);
-    }
-    if (rx) g.rotateX(rx);
-    if (ry) g.rotateY(ry);
-    if (rz) g.rotateZ(rz);
-    g.translate(x, y, z);
-    return g;
-  };
-
-  const makeGableRoofPrism = (
-    spanX: number,
-    peakH: number,
-    depthZ: number,
-    u0: number,
-    u1: number,
-    v0: number,
-    v1: number,
-    wallU0: number,
-    wallU1: number,
-    wallV0: number,
-    wallV1: number,
-  ): THREE.BufferGeometry => {
-    const hx = spanX * 0.5;
-    const hz = depthZ * 0.5;
-    const verts: number[] = [];
-    const uvs: number[] = [];
-    const pushTri = (
-      a: [number, number, number],
-      b: [number, number, number],
-      c: [number, number, number],
-      ta: [number, number],
-      tb: [number, number],
-      tc: [number, number],
-    ) => {
-      verts.push(...a, ...b, ...c);
-      uvs.push(...ta, ...tb, ...tc);
-    };
-    pushTri([0, peakH, -hz], [hx, 0, -hz], [hx, 0, hz], [u0, v1], [u0, v0], [u1, v0]);
-    pushTri([0, peakH, -hz], [hx, 0, hz], [0, peakH, hz], [u0, v1], [u1, v0], [u1, v1]);
-    pushTri([0, peakH, hz], [-hx, 0, hz], [-hx, 0, -hz], [u0, v1], [u0, v0], [u1, v0]);
-    pushTri([0, peakH, hz], [-hx, 0, -hz], [0, peakH, -hz], [u0, v1], [u1, v0], [u1, v1]);
-    const wuMid = (wallU0 + wallU1) * 0.5;
-    pushTri([0, peakH, hz], [-hx, 0, hz], [hx, 0, hz], [wuMid, wallV1], [wallU0, wallV0], [wallU1, wallV0]);
-    pushTri([0, peakH, -hz], [hx, 0, -hz], [-hx, 0, -hz], [wuMid, wallV1], [wallU1, wallV0], [wallU0, wallV0]);
-    pushTri([-hx, 0, -hz], [hx, 0, hz], [-hx, 0, hz], [wallU0, wallV0], [wallU1, wallV1], [wallU0, wallV1]);
-    pushTri([-hx, 0, -hz], [hx, 0, -hz], [hx, 0, hz], [wallU0, wallV0], [wallU1, wallV0], [wallU1, wallV1]);
-
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    g.computeVertexNormals();
-    return g;
-  };
-
-  const makeMonoRoofWedge = (
-    spanX: number,
-    riseH: number,
-    depthZ: number,
-    u0: number,
-    u1: number,
-    v0: number,
-    v1: number,
-    trimU0: number,
-    trimU1: number,
-    trimV0: number,
-    trimV1: number,
-  ): THREE.BufferGeometry => {
-    const hx = spanX * 0.5;
-    const hz = depthZ * 0.5;
-    const verts: number[] = [];
-    const uvs: number[] = [];
-    const pushTri = (
-      a: [number, number, number],
-      b: [number, number, number],
-      c: [number, number, number],
-      ta: [number, number],
-      tb: [number, number],
-      tc: [number, number],
-    ) => {
-      verts.push(...a, ...b, ...c);
-      uvs.push(...ta, ...tb, ...tc);
-    };
-    pushTri([-hx, 0, -hz], [hx, riseH, hz], [hx, riseH, -hz], [u0, v0], [u1, v1], [u0, v1]);
-    pushTri([-hx, 0, -hz], [-hx, 0, hz], [hx, riseH, hz], [u0, v0], [u1, v0], [u1, v1]);
-    pushTri([hx, 0, -hz], [hx, 0, hz], [hx, riseH, hz], [trimU0, trimV0], [trimU1, trimV0], [trimU1, trimV1]);
-    pushTri([hx, 0, -hz], [hx, riseH, hz], [hx, riseH, -hz], [trimU0, trimV0], [trimU1, trimV1], [trimU0, trimV1]);
-    pushTri([hx, riseH, hz], [-hx, 0, hz], [hx, 0, hz], [trimU1, trimV1], [trimU0, trimV0], [trimU1, trimV0]);
-    pushTri([hx, riseH, -hz], [hx, 0, -hz], [-hx, 0, -hz], [trimU1, trimV1], [trimU1, trimV0], [trimU0, trimV0]);
-    pushTri([-hx, 0, -hz], [hx, 0, hz], [-hx, 0, hz], [trimU0, trimV0], [trimU1, trimV1], [trimU0, trimV1]);
-    pushTri([-hx, 0, -hz], [hx, 0, -hz], [hx, 0, hz], [trimU0, trimV0], [trimU1, trimV0], [trimU1, trimV1]);
-
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    g.computeVertexNormals();
-    return g;
-  };
-
-  // Archetype 0: Modern 2F Japanese Residence + Mono-Pitch Solar Roof + Balcony + CB Garden Wall + AC Units
-  const modernParts: THREE.BufferGeometry[] = [
-    makeMappedBox(8.5, 1.35, 9.9, 0, -0.22, 0, 0.02, 0.48, 0.02, 0.095),
-    makeMappedBox(8.2, 2.85, 9.5, 0, 1.85, 0, 0.52, 0.98, 0.13, 0.7),
-    makeMappedBox(7.7, 2.75, 8.8, -0.25, 4.65, 0, 0.02, 0.48, 0.13, 0.7),
-    makeMappedBox(1.5, 0.24, 5.4, 3.85, 3.25, -0.4, 0.02, 0.48, 0.02, 0.095),
-    makeMappedBox(0.14, 0.96, 5.4, 4.53, 3.84, -0.4, 0.04, 0.26, 0.14, 0.34),
-    makeMappedBox(1.45, 0.16, 2.8, 4.45, 2.68, 2.1, 0.02, 0.96, 0.74, 0.98),
-    makeMappedBox(0.24, 2.6, 0.85, 4.82, 1.3, 3.25, 0.78, 0.98, 0.015, 0.095),
-    (() => {
-      const r = makeMonoRoofWedge(9.1, 1.45, 10.6, 0.02, 0.98, 0.73, 0.99, 0.02, 0.48, 0.02, 0.095);
-      r.translate(-0.1, 6.02, 0);
-      return r;
-    })(),
-    makeMappedBox(0.28, 1.15, 3.4, 5.35, 0.52, -2.85, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.28, 1.15, 2.6, 5.35, 0.52, 3.35, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.42, 1.48, 0.48, 5.35, 0.7, 1.75, 0.78, 0.98, 0.015, 0.095),
-    makeMappedBox(0.42, 0.68, 0.92, 4.18, 0.78, -2.9, 0.52, 0.74, 0.015, 0.095),
-    makeMappedBox(0.42, 0.68, 0.92, -3.95, 0.78, 2.4, 0.52, 0.74, 0.015, 0.095),
-  ];
-
-  // Archetype 1: Traditional Japanese Kawara Gable 2F Residence + Deep Eaves + Engawa + Gate Wall
-  const tradParts: THREE.BufferGeometry[] = [
-    makeMappedBox(8.9, 1.35, 10.7, 0, -0.22, 0, 0.02, 0.48, 0.02, 0.095),
-    makeMappedBox(8.6, 2.8, 10.2, 0, 1.82, 0, 0.52, 0.98, 0.13, 0.7),
-    makeMappedBox(6.8, 2.6, 8.4, -0.3, 4.5, 0, 0.02, 0.48, 0.13, 0.7),
-    makeMappedBox(1.15, 0.42, 6.2, 4.55, 0.42, -0.6, 0.78, 0.98, 0.015, 0.095),
-    makeMappedBox(1.35, 0.22, 2.6, 4.65, 0.18, 3.1, 0.02, 0.48, 0.02, 0.095),
-    (() => {
-      const h1 = makeMonoRoofWedge(2.2, 0.62, 10.9, 0.02, 0.98, 0.73, 0.99, 0.78, 0.98, 0.015, 0.095);
-      h1.rotateY(Math.PI);
-      h1.translate(4.35, 2.95, 0);
-      return h1;
-    })(),
-    (() => {
-      const r2 = makeGableRoofPrism(8.4, 2.15, 9.9, 0.02, 0.98, 0.73, 0.99, 0.04, 0.44, 0.55, 0.7);
-      r2.translate(-0.3, 5.78, 0);
-      return r2;
-    })(),
-    makeMappedBox(0.48, 0.34, 10.05, -0.3, 7.98, 0, 0.02, 0.98, 0.74, 0.98),
-    makeMappedBox(0.32, 1.25, 3.8, 5.55, 0.58, -2.9, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.56, 0.22, 3.9, 5.55, 1.28, -2.9, 0.02, 0.98, 0.74, 0.98),
-    makeMappedBox(0.32, 1.25, 2.8, 5.55, 0.58, 3.4, 0.02, 0.48, 0.015, 0.098),
-    makeMappedBox(0.56, 0.22, 2.9, 5.55, 1.28, 3.4, 0.02, 0.98, 0.74, 0.98),
-    makeMappedBox(0.42, 0.68, 0.92, -4.35, 0.78, -2.8, 0.52, 0.74, 0.015, 0.095),
-  ];
-
-  // Archetype 2: Neighborhood Corner Shop-House (1F Storefront + Striped Canvas Awning + Vending Machine + 2F Apartments)
-  const shopParts: THREE.BufferGeometry[] = [
-    makeMappedBox(9.1, 1.25, 10.6, 0, -0.26, 0, 0.02, 0.48, 0.02, 0.095),
-    makeMappedBox(8.7, 3.35, 10.1, 0, 1.98, 0, 0.52, 0.98, 0.13, 0.7),
-    makeMappedBox(8.2, 2.9, 9.7, -0.25, 5.08, 0, 0.02, 0.48, 0.13, 0.7),
-    makeMappedBox(1.55, 0.22, 8.8, 4.78, 3.12, -0.2, 0.52, 0.98, 0.73, 0.98, 0, 0, -0.28),
-    makeMappedBox(1.3, 0.22, 7.6, 4.18, 3.68, 0, 0.02, 0.48, 0.02, 0.095),
-    makeMappedBox(0.14, 0.92, 7.6, 4.76, 4.22, 0, 0.04, 0.44, 0.14, 0.28),
-    makeMappedBox(8.4, 0.45, 9.9, -0.25, 6.72, 0, 0.02, 0.48, 0.73, 0.98),
-    makeMappedBox(2.4, 1.35, 2.8, -1.2, 7.55, -1.4, 0.52, 0.74, 0.015, 0.095),
-    makeMappedBox(0.78, 1.88, 1.25, 4.68, 1.22, 4.2, 0.54, 0.74, 0.14, 0.65),
-    makeMappedBox(0.42, 0.68, 0.92, 4.2, 4.25, -4.1, 0.52, 0.74, 0.015, 0.095),
-  ];
-
-  const modernMergedProto = mergeGeometries(modernParts, false) ?? modernParts[0];
-  const tradMergedProto = mergeGeometries(tradParts, false) ?? tradParts[0];
-  const shopMergedProto = mergeGeometries(shopParts, false) ?? shopParts[0];
+  const houseProtos = createLocalHousePrototypes();
+  const storeProtos = createLocalStorePrototypes();
 
   const buildCrossHouseRowGeo = (
     proto: THREE.BufferGeometry,
@@ -978,38 +810,95 @@ if (uUltraTerrainFx > 0.5) {
     return merged;
   };
 
-  const crossModernGeo = buildCrossHouseRowGeo(modernMergedProto, [
-    { x: -34, z: -15.4, ry: -Math.PI / 2 },
-    { x: -64, z: 15.2, ry: Math.PI / 2 },
-    { x: -96, z: -15.0, ry: -Math.PI / 2 },
-    { x: -128, z: 15.6, ry: Math.PI / 2 },
-    { x: -162, z: -15.2, ry: -Math.PI / 2 },
-    { x: 36, z: 15.2, ry: Math.PI / 2 },
-    { x: 68, z: -15.4, ry: -Math.PI / 2 },
-    { x: 102, z: 15.0, ry: Math.PI / 2 },
-    { x: 136, z: -15.6, ry: -Math.PI / 2 },
-    { x: 170, z: 15.2, ry: Math.PI / 2 },
+  const crossModernGeo = buildCrossHouseRowGeo(houseProtos.modern, [
+    { x: -38, z: -15.4, ry: -Math.PI / 2 },
+    { x: -102, z: 15.2, ry: Math.PI / 2 },
+    { x: -170, z: -15.2, ry: -Math.PI / 2 },
+    { x: 40, z: 15.2, ry: Math.PI / 2 },
+    { x: 112, z: -15.6, ry: -Math.PI / 2 },
+    { x: 176, z: 15.2, ry: Math.PI / 2 },
   ]);
-  const crossTradGeo = buildCrossHouseRowGeo(tradMergedProto, [
-    { x: -50, z: -15.4, ry: -Math.PI / 2 },
-    { x: -80, z: 15.0, ry: Math.PI / 2 },
-    { x: -112, z: -15.6, ry: -Math.PI / 2 },
-    { x: -146, z: 15.2, ry: Math.PI / 2 },
-    { x: -178, z: -15.2, ry: -Math.PI / 2 },
-    { x: 52, z: 15.4, ry: Math.PI / 2 },
-    { x: 84, z: -15.0, ry: -Math.PI / 2 },
-    { x: 118, z: 15.6, ry: Math.PI / 2 },
-    { x: 152, z: -15.2, ry: -Math.PI / 2 },
+  const crossTradGeo = buildCrossHouseRowGeo(houseProtos.trad, [
+    { x: -54, z: -15.4, ry: -Math.PI / 2 },
+    { x: -118, z: -15.6, ry: -Math.PI / 2 },
+    { x: -186, z: -15.2, ry: -Math.PI / 2 },
+    { x: 56, z: 15.4, ry: Math.PI / 2 },
+    { x: 128, z: 15.6, ry: Math.PI / 2 },
   ]);
-  const crossShopGeo = buildCrossHouseRowGeo(shopMergedProto, [
-    { x: -20, z: 15.2, ry: Math.PI / 2 },
-    { x: -194, z: 15.2, ry: Math.PI / 2 },
-    { x: 20, z: -15.4, ry: -Math.PI / 2 },
-    { x: 188, z: -15.4, ry: -Math.PI / 2 },
+  const crossShopGeo = buildCrossHouseRowGeo(houseProtos.shop, [
+    { x: -22, z: 15.2, ry: Math.PI / 2 },
+    { x: -192, z: 15.2, ry: Math.PI / 2 },
+    { x: 22, z: -15.4, ry: -Math.PI / 2 },
+    { x: 192, z: -15.4, ry: -Math.PI / 2 },
   ]);
-  const crossModernMat = new THREE.MeshStandardMaterial({ map: textures.localHouseModernTexture, roughness: 0.78 });
-  const crossTradMat = new THREE.MeshStandardMaterial({ map: textures.localHouseTradTexture, roughness: 0.78 });
-  const crossShopMat = new THREE.MeshStandardMaterial({ map: textures.localHouseShopTexture, roughness: 0.78 });
+  const crossHippedGeo = buildCrossHouseRowGeo(houseProtos.hipped, [
+    { x: -70, z: 15.2, ry: Math.PI / 2 },
+    { x: -136, z: -15.2, ry: -Math.PI / 2 },
+    { x: 74, z: -15.2, ry: -Math.PI / 2 },
+    { x: 144, z: 15.2, ry: Math.PI / 2 },
+  ]);
+  const crossCubeGeo = buildCrossHouseRowGeo(houseProtos.cube, [
+    { x: -86, z: -15.2, ry: -Math.PI / 2 },
+    { x: -152, z: 15.4, ry: Math.PI / 2 },
+    { x: 92, z: 15.2, ry: Math.PI / 2 },
+    { x: 160, z: -15.2, ry: -Math.PI / 2 },
+  ]);
+  const crossApartGeo = buildCrossHouseRowGeo(houseProtos.apart, [
+    { x: -46, z: 15.4, ry: Math.PI / 2 },
+    { x: -132, z: 15.4, ry: Math.PI / 2 },
+    { x: 46, z: -15.4, ry: -Math.PI / 2 },
+    { x: 136, z: -15.4, ry: -Math.PI / 2 },
+  ]);
+  const crossModernMat = new THREE.MeshStandardMaterial({
+    map: textures.localHouseModernTexture,
+    emissive: 0xffffff,
+    emissiveMap: textures.localHouseModernEmissive,
+    emissiveIntensity: 0,
+    roughness: 0.78,
+  });
+  const crossTradMat = new THREE.MeshStandardMaterial({
+    map: textures.localHouseTradTexture,
+    emissive: 0xffffff,
+    emissiveMap: textures.localHouseTradEmissive,
+    emissiveIntensity: 0,
+    roughness: 0.78,
+  });
+  const crossShopMat = new THREE.MeshStandardMaterial({
+    map: textures.localHouseShopTexture,
+    emissive: 0xffffff,
+    emissiveMap: textures.localHouseShopEmissive,
+    emissiveIntensity: 0,
+    roughness: 0.78,
+  });
+  const crossHippedMat = new THREE.MeshStandardMaterial({
+    map: textures.localHouseHippedTexture,
+    emissive: 0xffffff,
+    emissiveMap: textures.localHouseHippedEmissive,
+    emissiveIntensity: 0,
+    roughness: 0.78,
+  });
+  const crossCubeMat = new THREE.MeshStandardMaterial({
+    map: textures.localHouseCubeTexture,
+    emissive: 0xffffff,
+    emissiveMap: textures.localHouseCubeEmissive,
+    emissiveIntensity: 0,
+    roughness: 0.75,
+  });
+  const crossApartMat = new THREE.MeshStandardMaterial({
+    map: textures.localHouseApartTexture,
+    emissive: 0xffffff,
+    emissiveMap: textures.localHouseApartEmissive,
+    emissiveIntensity: 0,
+    roughness: 0.8,
+  });
+  const crossHouseMats: THREE.MeshStandardMaterial[] = [
+    crossModernMat,
+    crossTradMat,
+    crossShopMat,
+    crossHippedMat,
+    crossCubeMat,
+    crossApartMat,
+  ];
 
   const crossArmL = crossRoadArmLGeo.clone().translate(-112.75, 0.008, 0);
   const crossArmR = crossRoadArmRGeo.clone().translate(112.25, 0.008, 0);
@@ -1184,10 +1073,13 @@ if (uUltraTerrainFx > 0.5) {
     sigGrp.add(new THREE.Mesh(mergedCrossStripesGeo, crossStripeMat));
     sigGrp.add(new THREE.Mesh(mergedEndGateBarGeo, endGateBarMat));
 
-    // Cross-street houses lining left & right arms
+    // Cross-street houses lining left & right arms (all 6 archetypes)
     sigGrp.add(new THREE.Mesh(crossModernGeo, crossModernMat));
     sigGrp.add(new THREE.Mesh(crossTradGeo, crossTradMat));
     sigGrp.add(new THREE.Mesh(crossShopGeo, crossShopMat));
+    sigGrp.add(new THREE.Mesh(crossHippedGeo, crossHippedMat));
+    sigGrp.add(new THREE.Mesh(crossCubeGeo, crossCubeMat));
+    sigGrp.add(new THREE.Mesh(crossApartGeo, crossApartMat));
 
     sigGrp.visible = false;
     scene.add(sigGrp);
@@ -1197,11 +1089,15 @@ if (uUltraTerrainFx > 0.5) {
   const buildLocalArchMesh = (
     merged: THREE.BufferGeometry,
     tex: THREE.CanvasTexture,
+    emissiveTex: THREE.CanvasTexture,
     count: number,
     tintFn: (i: number, c: THREE.Color) => void,
   ): THREE.InstancedMesh => {
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
+      emissive: 0xffffff,
+      emissiveMap: emissiveTex,
+      emissiveIntensity: 0,
       roughness: 0.78,
       metalness: 0.08,
       envMapIntensity: 0.25,
@@ -1220,27 +1116,159 @@ if (uUltraTerrainFx > 0.5) {
     return mesh;
   };
 
-  modernParts.forEach((p) => {
-    if (p !== modernMergedProto) p.dispose();
+  const localBuildingMeshes: THREE.InstancedMesh[] = [
+    buildLocalArchMesh(
+      houseProtos.modern,
+      textures.localHouseModernTexture,
+      textures.localHouseModernEmissive,
+      48,
+      (i, c) => {
+        c.setHSL(0.08 + ((i * 5) % 4) * 0.015, 0.06, 0.91 + ((i * 7) % 3) * 0.03);
+      },
+    ),
+    buildLocalArchMesh(
+      houseProtos.trad,
+      textures.localHouseTradTexture,
+      textures.localHouseTradEmissive,
+      48,
+      (i, c) => {
+        c.setHSL(0.09 + ((i * 3) % 4) * 0.012, 0.07, 0.89 + ((i * 5) % 4) * 0.03);
+      },
+    ),
+    buildLocalArchMesh(
+      houseProtos.shop,
+      textures.localHouseShopTexture,
+      textures.localHouseShopEmissive,
+      48,
+      (i, c) => {
+        c.setHSL(0.04 + ((i * 11) % 5) * 0.1, 0.07, 0.91 + ((i * 3) % 3) * 0.03);
+      },
+    ),
+    buildLocalArchMesh(
+      houseProtos.hipped,
+      textures.localHouseHippedTexture,
+      textures.localHouseHippedEmissive,
+      48,
+      (i, c) => {
+        c.setHSL(0.08 + ((i * 7) % 4) * 0.02, 0.06, 0.9 + ((i * 3) % 4) * 0.025);
+      },
+    ),
+    buildLocalArchMesh(
+      houseProtos.cube,
+      textures.localHouseCubeTexture,
+      textures.localHouseCubeEmissive,
+      48,
+      (i, c) => {
+        c.setHSL(0.58 + ((i * 5) % 3) * 0.04, 0.04, 0.92 + ((i * 3) % 3) * 0.025);
+      },
+    ),
+    buildLocalArchMesh(
+      houseProtos.apart,
+      textures.localHouseApartTexture,
+      textures.localHouseApartEmissive,
+      36,
+      (i, c) => {
+        c.setHSL(0.08 + ((i * 3) % 4) * 0.025, 0.06, 0.9 + ((i * 5) % 3) * 0.03);
+      },
+    ),
+  ];
+
+  const buildLocalStoreMesh = (
+    proto: THREE.BufferGeometry,
+    albedo: THREE.CanvasTexture,
+    emissive: THREE.CanvasTexture,
+    maxCount = 6,
+  ): THREE.InstancedMesh => {
+    const mat = new THREE.MeshStandardMaterial({
+      map: albedo,
+      emissive: 0xffffff,
+      emissiveMap: emissive,
+      emissiveIntensity: 0.05,
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.25,
+    });
+    const mesh = new THREE.InstancedMesh(proto, mat, maxCount);
+    mesh.userData.maxCount = maxCount;
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    scene.add(mesh);
+    return mesh;
+  };
+
+  const localStoreMeshes: THREE.InstancedMesh[] = [
+    buildLocalStoreMesh(storeProtos.supermarket.exterior, textures.storeSupermarketAlbedo, textures.storeSupermarketEmissive, 6),
+    buildLocalStoreMesh(storeProtos.konbini.exterior, textures.storeKonbiniAlbedo, textures.storeKonbiniEmissive, 6),
+    buildLocalStoreMesh(storeProtos.famires.exterior, textures.storeFamiresAlbedo, textures.storeFamiresEmissive, 6),
+    buildLocalStoreMesh(storeProtos.gasStation.exterior, textures.storeGasStationAlbedo, textures.storeGasStationEmissive, 6),
+    buildLocalStoreMesh(storeProtos.drugstore.exterior, textures.storeDrugstoreAlbedo, textures.storeDrugstoreEmissive, 6),
+  ];
+
+  const storeInteriorMat = new THREE.MeshStandardMaterial({
+    map: textures.storeInteriorAlbedo,
+    emissive: 0xffffff,
+    emissiveMap: textures.storeInteriorEmissive,
+    emissiveIntensity: 0.65,
+    roughness: 0.56,
+    metalness: 0.06,
+    envMapIntensity: 0.28,
   });
-  tradParts.forEach((p) => {
-    if (p !== tradMergedProto) p.dispose();
-  });
-  shopParts.forEach((p) => {
-    if (p !== shopMergedProto) p.dispose();
+  const storeGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xdbeafe,
+    transparent: true,
+    opacity: 0.26,
+    roughness: 0.08,
+    metalness: 0.25,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
 
-  const localBuildingMeshes: THREE.InstancedMesh[] = [
-    buildLocalArchMesh(modernMergedProto, textures.localHouseModernTexture, 48, (i, c) => {
-      c.setHSL(0.08 + ((i * 5) % 4) * 0.02, 0.06, 0.9 + ((i * 7) % 3) * 0.03);
-    }),
-    buildLocalArchMesh(tradMergedProto, textures.localHouseTradTexture, 48, (i, c) => {
-      c.setHSL(0.09 + ((i * 3) % 4) * 0.015, 0.08, 0.88 + ((i * 5) % 4) * 0.03);
-    }),
-    buildLocalArchMesh(shopMergedProto, textures.localHouseShopTexture, 48, (i, c) => {
-      c.setHSL(0.04 + ((i * 11) % 5) * 0.12, 0.08, 0.9 + ((i * 3) % 3) * 0.03);
-    }),
+  const buildSharedStoreLayerMesh = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    maxCount = 6,
+  ): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
+    mesh.userData.maxCount = maxCount;
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    scene.add(mesh);
+    return mesh;
+  };
+
+  const localStoreInteriorMeshes: THREE.InstancedMesh[] = [
+    buildSharedStoreLayerMesh(storeProtos.supermarket.interior, storeInteriorMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.konbini.interior, storeInteriorMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.famires.interior, storeInteriorMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.gasStation.interior, storeInteriorMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.drugstore.interior, storeInteriorMat, 6),
   ];
+  const localStoreGlassMeshes: THREE.InstancedMesh[] = [
+    buildSharedStoreLayerMesh(storeProtos.supermarket.glass, storeGlassMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.konbini.glass, storeGlassMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.famires.glass, storeGlassMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.gasStation.glass, storeGlassMat, 6),
+    buildSharedStoreLayerMesh(storeProtos.drugstore.glass, storeGlassMat, 6),
+  ];
+
+  const localParkedCarPool: Array<{ kind: 'kei' | 'sedan' | 'sports' | 'truck'; rig: TrafficCarRig }> = [];
+  const parkedPoolPlan: Array<{
+    kind: 'kei' | 'sedan' | 'sports';
+    arch: TrafficArchetype;
+    count: number;
+  }> = [
+    { kind: 'sedan', arch: TrafficArchetype.Sedan, count: 16 },
+    { kind: 'kei', arch: TrafficArchetype.KeiWagon, count: 14 },
+    { kind: 'sports', arch: TrafficArchetype.SportsCoupe, count: 4 },
+  ];
+  for (const plan of parkedPoolPlan) {
+    for (let i = 0; i < plan.count; i++) {
+      const rig = createTrafficCar(plan.arch, 0xf1f5f9, textures, true);
+      rig.root.visible = false;
+      scene.add(rig.root);
+      localParkedCarPool.push({ kind: plan.kind, rig });
+    }
+  }
 
   // 6c. Japanese Urban Corridor City Skyline (Multi-tier high-poly architectural massing)
   const buildUvCityGeo = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
@@ -1267,6 +1295,9 @@ if (uUltraTerrainFx > 0.5) {
   const facGeo = buildUvCityGeo([facPodium, facHall, facMonitor1, facMonitor2, facStack1, facStack2, facCanopy]);
   const facMat = new THREE.MeshStandardMaterial({
     map: textures.urbanFactoryTexture,
+    emissive: 0xffffff,
+    emissiveMap: textures.urbanFactoryEmissive,
+    emissiveIntensity: 0,
     roughness: 0.72,
     metalness: 0.18,
   });
@@ -1294,8 +1325,8 @@ if (uUltraTerrainFx > 0.5) {
   const manMat = new THREE.MeshStandardMaterial({
     map: textures.urbanMansionTexture,
     emissive: 0xffffff,
-    emissiveMap: textures.urbanMansionTexture,
-    emissiveIntensity: 0.24,
+    emissiveMap: textures.urbanMansionEmissive,
+    emissiveIntensity: 0,
     roughness: 0.65,
     metalness: 0.08,
   });
@@ -1327,8 +1358,8 @@ if (uUltraTerrainFx > 0.5) {
   const towMat = new THREE.MeshStandardMaterial({
     map: textures.urbanTowerTexture,
     emissive: 0xffffff,
-    emissiveMap: textures.urbanTowerTexture,
-    emissiveIntensity: 0.3,
+    emissiveMap: textures.urbanTowerEmissive,
+    emissiveIntensity: 0,
     roughness: 0.28,
     metalness: 0.45,
   });
@@ -1341,6 +1372,30 @@ if (uUltraTerrainFx > 0.5) {
   }
   if (cityTowerMesh.instanceColor) cityTowerMesh.instanceColor.needsUpdate = true;
   scene.add(cityTowerMesh);
+
+  // Ultra-lightweight Far Skyline Horizon LOD (12 triangles per tower, Lambert shading, lazy 50m updates)
+  const farCityGeo = new THREE.BoxGeometry(1, 1, 1);
+  farCityGeo.translate(0, 0.5, 0);
+  const farUv = farCityGeo.attributes.uv as THREE.BufferAttribute;
+  // Map +Y top & -Y bottom faces (vertices 8..15) onto unlit concrete roof strip (v = 0.985)
+  for (let vi = 8; vi < 16; vi++) {
+    farUv.setXY(vi, 0.5, 0.985);
+  }
+  farUv.needsUpdate = true;
+  const farCityMat = new THREE.MeshLambertMaterial({
+    map: textures.farCityAlbedo,
+    emissive: 0xffffff,
+    emissiveMap: textures.farCityEmissive,
+    emissiveIntensity: 0,
+  });
+  const farCityMesh = new THREE.InstancedMesh(farCityGeo, farCityMat, 260);
+  farCityMesh.userData.maxCount = 260;
+  farCityMesh.frustumCulled = false;
+  for (let i = 0; i < 260; i++) {
+    farCityMesh.setColorAt(i, cityTint);
+  }
+  if (farCityMesh.instanceColor) farCityMesh.instanceColor.needsUpdate = true;
+  scene.add(farCityMesh);
 
   // 7. Overhead Gantries
   const gantries: GantryEntry[] = [];
@@ -1767,9 +1822,16 @@ outgoingLight += vec3(0.24, 0.36, 0.11) * canRim * canUpDot * diffuseColor.rgb *
     localSignalPool,
     localPoleMesh,
     localBuildingMeshes,
+    localStoreMeshes,
+    localStoreInteriorMeshes,
+    localStoreGlassMeshes,
+    localParkedCarPool,
+    crossHouseMats,
     cityFactoryMesh,
     cityMansionMesh,
     cityTowerMesh,
+    farCityMesh,
+    farCityMat,
     gantries,
     lampPoleMesh,
     lampBulbMesh,
@@ -1826,12 +1888,43 @@ export function disposeWorldSceneryAssets(a: WorldSceneryAssets): void {
     hm.geometry.dispose();
     (hm.material as THREE.Material).dispose();
   }
+  for (const sm of a.localStoreMeshes) {
+    sm.geometry.dispose();
+    (sm.material as THREE.Material).dispose();
+  }
+  for (const sim of a.localStoreInteriorMeshes) {
+    sim.geometry.dispose();
+  }
+  if (a.localStoreInteriorMeshes.length > 0) {
+    (a.localStoreInteriorMeshes[0].material as THREE.Material).dispose();
+  }
+  for (const sgm of a.localStoreGlassMeshes) {
+    sgm.geometry.dispose();
+  }
+  if (a.localStoreGlassMeshes.length > 0) {
+    (a.localStoreGlassMeshes[0].material as THREE.Material).dispose();
+  }
+  for (const cm of a.crossHouseMats) {
+    cm.dispose();
+  }
+  for (const pc of a.localParkedCarPool) {
+    pc.rig.root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
+        else m.material.dispose();
+      }
+    });
+  }
   a.cityFactoryMesh.geometry.dispose();
   (a.cityFactoryMesh.material as THREE.Material).dispose();
   a.cityMansionMesh.geometry.dispose();
   (a.cityMansionMesh.material as THREE.Material).dispose();
   a.cityTowerMesh.geometry.dispose();
   (a.cityTowerMesh.material as THREE.Material).dispose();
+  a.farCityMesh.geometry.dispose();
+  a.farCityMat.dispose();
   for (const sig of a.localSignalPool) {
     sig.traverse((obj) => {
       const m = obj as THREE.Mesh;

@@ -10,6 +10,7 @@ import {
   createCurvedGlassGeo,
   createDetailedWheel,
   createExhaustTipLatheGeo,
+  createSideWindowGeo,
   createSmoothExtrudedShape,
   sharedChromeMat,
   sharedDarkRimMat,
@@ -160,19 +161,22 @@ export function createPlayerCar(
   rearGlass.renderOrder = 2;
   bodyPivot.add(rearGlass);
 
-  const sideWinShape = new THREE.Shape();
-  sideWinShape.moveTo(-0.82, -0.18);
-  sideWinShape.quadraticCurveTo(-0.56, 0.04, -0.28, 0.2);
-  sideWinShape.lineTo(0.68, 0.18);
-  sideWinShape.quadraticCurveTo(0.98, 0.02, 1.28, -0.15);
-  sideWinShape.closePath();
-  const sideWinGeo = new THREE.ShapeGeometry(sideWinShape, 14);
-  sideWinGeo.rotateY(-Math.PI / 2);
-
-  for (const side of [-1, 1]) {
+  for (const side of [-1, 1] as const) {
+    const sideWinGeo = createSideWindowGeo(
+      side,
+      -0.29,
+      -0.89,
+      0.72,
+      1.64,
+      0.83,
+      1.21,
+      0.775,
+      0.65,
+      0.026,
+      16,
+      8,
+    );
     const sideWin = new THREE.Mesh(sideWinGeo, sharedWindowGlassMat);
-    sideWin.position.set(side * 0.71, 1.01, 0);
-    sideWin.rotation.z = side * 0.24;
     sideWin.renderOrder = 2;
     bodyPivot.add(sideWin);
   }
@@ -397,26 +401,26 @@ export function createPlayerCar(
 
   // 11. Curved Front Grille + Intercooler Core, Rolled Quad Exhausts, Taillights & Multi-Projector Headlights
   const grille = new THREE.Mesh(createCurvedBumperGeo(1.44, 0.24, 0.08, 0.07), sharedInteriorMat);
-  grille.position.set(0, 0.34, -2.35);
+  grille.position.set(0, 0.34, -2.41);
   bodyPivot.add(grille);
 
   const grilleSurround = new THREE.Mesh(createCurvedBumperGeo(1.48, 0.032, 0.085, 0.07), carbonMat);
-  grilleSurround.position.set(0, 0.45, -2.355);
+  grilleSurround.position.set(0, 0.45, -2.415);
   bodyPivot.add(grilleSurround);
 
   const intercooler = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.18, 0.04), sharedRotorMat);
-  intercooler.position.set(0, 0.33, -2.34);
+  intercooler.position.set(0, 0.33, -2.46);
   bodyPivot.add(intercooler);
 
   for (const side of [-1, 1]) {
     const sideIntake = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.18, 6, 12), sharedInteriorMat);
     sideIntake.rotation.z = Math.PI / 2;
-    sideIntake.position.set(side * 0.83, 0.33, -2.31);
+    sideIntake.position.set(side * 0.83, 0.33, -2.42);
     sideIntake.rotation.y = side * -0.16;
     bodyPivot.add(sideIntake);
 
     const intakeBar = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.022, 0.08), carbonMat);
-    intakeBar.position.set(side * 0.83, 0.33, -2.32);
+    intakeBar.position.set(side * 0.83, 0.33, -2.435);
     intakeBar.rotation.y = side * -0.16;
     bodyPivot.add(intakeBar);
   }
@@ -440,15 +444,15 @@ export function createPlayerCar(
 
   for (const sx of [-0.6, -0.44, 0.44, 0.6]) {
     const pipe = new THREE.Mesh(exhaustTipGeo, exhaustOuterMat);
-    pipe.position.set(sx, 0.25, 2.34);
+    pipe.position.set(sx, 0.25, 2.39);
     bodyPivot.add(pipe);
 
     const burntTip = new THREE.Mesh(burntSleeveGeo, exhaustBlueMat);
-    burntTip.position.set(sx, 0.25, 2.4);
+    burntTip.position.set(sx, 0.25, 2.45);
     bodyPivot.add(burntTip);
 
     const flame = new THREE.Mesh(flameGeo, exhaustFlameMat);
-    flame.position.set(sx, 0.25, 2.58);
+    flame.position.set(sx, 0.25, 2.63);
     exhaustFlameGroup.add(flame);
   }
   exhaustFlameGroup.visible = false;
@@ -456,7 +460,7 @@ export function createPlayerCar(
 
   const rearFascia = new THREE.Mesh(createCurvedBumperGeo(1.86, 0.24, 0.05, 0.04), sharedDarkTrimMat);
   rearFascia.rotation.y = Math.PI;
-  rearFascia.position.set(0, 0.64, 2.31);
+  rearFascia.position.set(0, 0.64, 2.38);
   bodyPivot.add(rearFascia);
 
   const tailLightMaterial = new THREE.MeshStandardMaterial({
@@ -469,29 +473,29 @@ export function createPlayerCar(
   const innerTailRingGeo = new THREE.TorusGeometry(0.046, 0.012, 12, 28);
   for (const rx of [-0.74, -0.52, 0.52, 0.74]) {
     const ring = new THREE.Mesh(tailRingGeo, tailLightMaterial);
-    ring.position.set(rx, 0.64, 2.345);
+    ring.position.set(rx, 0.64, 2.425);
     bodyPivot.add(ring);
 
     const innerRing = new THREE.Mesh(innerTailRingGeo, tailLightMaterial);
-    innerRing.position.set(rx, 0.64, 2.348);
+    innerRing.position.set(rx, 0.64, 2.43);
     bodyPivot.add(innerRing);
   }
   const centerTailBar = new THREE.Mesh(createCurvedBumperGeo(0.86, 0.032, 0.03, 0.01), tailLightMaterial);
   centerTailBar.rotation.y = Math.PI;
-  centerTailBar.position.set(0, 0.64, 2.345);
+  centerTailBar.position.set(0, 0.64, 2.425);
   bodyPivot.add(centerTailBar);
 
   // F1 center diffuser rain light
   const rainLight = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.06, 3), tailLightMaterial);
   rainLight.rotation.z = Math.PI;
-  rainLight.position.set(0, 0.24, 2.41);
+  rainLight.position.set(0, 0.24, 2.46);
   bodyPivot.add(rainLight);
 
   const rearPlate = new THREE.Mesh(
     new THREE.PlaneGeometry(0.36, 0.18),
     new THREE.MeshStandardMaterial({ map: textures.plateWhite, roughness: 0.4 }),
   );
-  rearPlate.position.set(0, 0.44, 2.35);
+  rearPlate.position.set(0, 0.44, 2.435);
   bodyPivot.add(rearPlate);
 
   const headLightEmissiveMat = new THREE.MeshStandardMaterial({
@@ -504,22 +508,22 @@ export function createPlayerCar(
   const projLensGeo = new THREE.SphereGeometry(0.036, 14, 12);
   for (const side of [-1, 1]) {
     const housing = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.13), sharedDarkTrimMat);
-    housing.position.set(side * 0.74, 0.54, -2.24);
+    housing.position.set(side * 0.74, 0.54, -2.33);
     housing.rotation.y = side * -0.1;
     bodyPivot.add(housing);
 
     const drl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.028, 0.04), headLightEmissiveMat);
-    drl.position.set(side * 0.74, 0.5, -2.305);
+    drl.position.set(side * 0.74, 0.5, -2.395);
     drl.rotation.y = side * -0.1;
     bodyPivot.add(drl);
 
     for (const px of [-0.08, 0.07]) {
       const proj = new THREE.Mesh(projLensGeo, headLightEmissiveMat);
-      proj.position.set(side * 0.74 + px, 0.56, -2.29);
+      proj.position.set(side * 0.74 + px, 0.56, -2.385);
       bodyPivot.add(proj);
 
       const shroud = new THREE.Mesh(shroudRingGeo, sharedChromeMat);
-      shroud.position.set(side * 0.74 + px, 0.56, -2.285);
+      shroud.position.set(side * 0.74 + px, 0.56, -2.38);
       bodyPivot.add(shroud);
     }
   }
@@ -536,11 +540,11 @@ export function createPlayerCar(
     side: THREE.DoubleSide,
   });
   const headLightBeamLeft = new THREE.Mesh(beamGeo, beamMat);
-  headLightBeamLeft.position.set(-0.74, 0.54, -2.35);
+  headLightBeamLeft.position.set(-0.74, 0.54, -2.44);
   bodyPivot.add(headLightBeamLeft);
 
   const headLightBeamRight = new THREE.Mesh(beamGeo, beamMat);
-  headLightBeamRight.position.set(0.74, 0.54, -2.35);
+  headLightBeamRight.position.set(0.74, 0.54, -2.44);
   bodyPivot.add(headLightBeamRight);
 
   // 12. High-Poly 10-Spoke Y-Forged Wheels, Wheel-Well Liners & Calipers

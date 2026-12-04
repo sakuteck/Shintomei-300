@@ -24,6 +24,7 @@ export interface PlayerCarRig {
 export interface TrafficCarRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
+  bodyPaintMat?: THREE.MeshStandardMaterial;
   wheels: THREE.Group[];
   shadowMeshes?: THREE.Mesh[];
   tailLightMat: THREE.MeshStandardMaterial;

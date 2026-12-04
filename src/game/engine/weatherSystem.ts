@@ -80,11 +80,12 @@ export class WeatherController {
   public curTunnelBlend = 0;
 
   // Sudden Dynamic Weather Events
+  public suddenWeatherEventsEnabled = true;
   public weatherEventKind: WeatherEventKind = 'none';
   public weatherEventLabelJa = '';
   public weatherEventTimer = 0;
-  public weatherEventDuration = 32;
-  public weatherEventCooldown = 28;
+  public weatherEventDuration = 22;
+  public weatherEventCooldown = 120;
   public weatherEventIntensity = 0;
   public crosswindSign: -1 | 1 = 1;
   public crosswindForce = 0;
@@ -108,13 +109,24 @@ export class WeatherController {
     this.weatherEventKind = 'none';
     this.weatherEventLabelJa = '';
     this.weatherEventTimer = 0;
-    this.weatherEventDuration = 32;
-    this.weatherEventCooldown = 26 + Math.random() * 18;
+    this.weatherEventDuration = 22;
+    this.weatherEventCooldown = 115 + Math.random() * 75;
     this.weatherEventIntensity = 0;
     this.crosswindForce = 0;
     this.lightningFlash = 0;
     this.lightningNextTimer = 2.4;
     this.hornCooldown = 0;
+  }
+
+  public setSuddenWeatherEventsEnabled(enabled: boolean): void {
+    this.suddenWeatherEventsEnabled = enabled;
+    if (!enabled) {
+      this.weatherEventKind = 'none';
+      this.weatherEventLabelJa = '';
+      this.weatherEventTimer = 0;
+      this.lightningFlash = 0;
+      this.weatherEventCooldown = 115 + Math.random() * 75;
+    }
   }
 
   public setWeatherMode(mode: WeatherMode): void {
@@ -184,7 +196,13 @@ export class WeatherController {
     this.curTunnelBlend = THREE.MathUtils.damp(this.curTunnelBlend, inTunnel ? 1 : 0, 5.5, dt);
 
     // Sudden Random Weather Events (ゲリラ豪雨 / 突発的雷雨 / 局地濃霧 / 横風警報)
-    if (running && advanceAutoTimer) {
+    if (!this.suddenWeatherEventsEnabled) {
+      this.weatherEventKind = 'none';
+      this.weatherEventLabelJa = '';
+      this.weatherEventTimer = 0;
+      this.weatherEventIntensity = THREE.MathUtils.damp(this.weatherEventIntensity, 0, 3.0, dt);
+      this.lightningFlash *= Math.exp(-9.0 * dt);
+    } else if (running && advanceAutoTimer) {
       this.lightningFlash *= Math.exp(-9.0 * dt);
       if (this.weatherEventKind === 'none') {
         this.weatherEventCooldown -= dt;
@@ -194,34 +212,34 @@ export class WeatherController {
           this.weatherEventKind = picked;
           this.weatherEventTimer = 0;
           this.crosswindSign = Math.random() < 0.5 ? -1 : 1;
-          this.lightningNextTimer = 1.4 + Math.random() * 2.2;
+          this.lightningNextTimer = 1.8 + Math.random() * 2.8;
 
           if (picked === 'guerrilla_rain') {
-            this.weatherEventDuration = 28 + Math.random() * 10;
+            this.weatherEventDuration = 20 + Math.random() * 7;
             this.weatherEventLabelJa = '突発気象: ゲリラ豪雨';
             pushSafetyBanner({
               title: '【突発気象警報：ゲリラ豪雨発生！】',
-              body: '前方に猛烈な積乱雲と集中豪雨！急激な視界悪化と路面グリップ低下（ハイドロプレーニング）に注意！',
+              body: '前方に積乱雲と集中豪雨！急激な視界悪化と路面グリップ低下に注意！',
               tone: 'warning',
             });
           } else if (picked === 'thunderstorm') {
-            this.weatherEventDuration = 30 + Math.random() * 10;
+            this.weatherEventDuration = 21 + Math.random() * 7;
             this.weatherEventLabelJa = '突発気象: 突発的雷雨';
             pushSafetyBanner({
               title: '【突発気象警報：雷雨・突風接近！】',
-              body: '激しい雷鳴と豪雨・横風が発生中！トンネル内は安全ですが、屋外区間のブレーキとステア操作は慎重に！',
+              body: '雷鳴と豪雨・横風が発生中！トンネル内は安全ですが、屋外区間のブレーキとステア操作は慎重に！',
               tone: 'warning',
             });
           } else if (picked === 'dense_fog') {
-            this.weatherEventDuration = 24 + Math.random() * 10;
+            this.weatherEventDuration = 18 + Math.random() * 7;
             this.weatherEventLabelJa = '突発気象: 局地濃霧';
             pushSafetyBanner({
               title: '【突発気象警報：局地濃霧発生！】',
-              body: '新東名の山間部特有の濃霧が急発生！視界が急低下しています。前走車のテールランプに集中してください！',
+              body: '新東名の山間部特有の濃霧が急発生！視界が低下しています。前走車のテールランプに集中してください！',
               tone: 'warning',
             });
           } else {
-            this.weatherEventDuration = 22 + Math.random() * 10;
+            this.weatherEventDuration = 17 + Math.random() * 6;
             this.weatherEventLabelJa = `突風注意: 横風 (${this.crosswindSign < 0 ? '右→左' : '左→右'})`;
             pushSafetyBanner({
               title: '【突発気象警報：強風・横風注意！】',
@@ -240,7 +258,7 @@ export class WeatherController {
           this.weatherEventLabelJa = '';
           this.weatherEventIntensity = 0;
           this.crosswindForce = 0;
-          this.weatherEventCooldown = 36 + Math.random() * 26;
+          this.weatherEventCooldown = 150 + Math.random() * 100;
           pushSafetyBanner({
             title: '【気象回復】突発気象が通過しました',
             body: '視界・路面状況が徐々に回復しています。引き続き安全・快適なクルーズをお楽しみください。',
@@ -256,7 +274,7 @@ export class WeatherController {
           if (this.weatherEventKind === 'thunderstorm' && !inTunnel) {
             this.lightningNextTimer -= dt;
             if (this.lightningNextTimer <= 0) {
-              this.lightningNextTimer = 2.2 + Math.random() * 4.2;
+              this.lightningNextTimer = 2.6 + Math.random() * 4.5;
               this.lightningFlash = 0.85 + Math.random() * 0.45;
               audio.playThunder(0.65 + Math.random() * 0.35);
             }

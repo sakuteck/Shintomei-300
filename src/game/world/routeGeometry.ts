@@ -10,6 +10,7 @@ import {
   SHIN_TOMEI_ROUTE,
 } from '../constants';
 import { createJctRampCurve } from '../models';
+import { isLocalRoadStoreApron } from './localStoreLayout';
 
 export interface JctBranchAnchor {
   x: number;
@@ -118,6 +119,12 @@ export function isIcLocalCurbGap(s: number): boolean {
     if (Math.abs(s - sigS) < 8.5) return true;
   }
   return false;
+}
+
+export function isIcLocalCurbGapSide(s: number, side: -1 | 1): boolean {
+  if (!activeIcLocalMilestone || !activeIcLocalAnchor) return false;
+  if (isIcLocalCurbGap(s)) return true;
+  return isLocalRoadStoreApron(s - activeIcLocalAnchor.s0, side);
 }
 
 export function mainRoadCenterX(s: number): number {

@@ -13,15 +13,18 @@ import {
   GraphicsSettings,
   IcClearSummary,
   InputState,
+  MinimapData,
   QualityMode,
   SafetyBannerMessage,
   TelemetrySnapshot,
+  TrafficArchetype,
   TrafficDensity,
   VehicleType,
   WeatherMode,
 } from '../types/game';
 import {
   CAR_PAINTS,
+  IC_LOCAL_SIG_DISTANCES,
   IGPU_GRAPHICS_SETTINGS,
   JCT_BRANCH_LENGTH_M,
   LED_BOARD_MESSAGES,
@@ -45,7 +48,14 @@ import {
   HighwayWorld,
   isTunnelAt,
   roadCenterDX,
+  roadCenterX,
+  sampleJctOverpassWorld,
 } from './highwayWorld';
+import {
+  LOCAL_STORE_SLOTS,
+  STORE_INTERIOR_SPECS,
+  getStoreAnchorOffset,
+} from './world/localStoreLayout';
 import {
   createPlayerBike,
   createPlayerCar,
@@ -202,7 +212,7 @@ export class HighwayEngine {
     this.fog = new THREE.FogExp2(this.weather.curFogColor.getHex(), this.weather.curFogDensity);
     this.scene.fog = this.fog;
 
-    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.15, 1400);
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.15, 2600);
 
     // Dynamic Real-Time Horizon-Sky-Tunnel PMREM Environment Map
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -597,6 +607,8 @@ export class HighwayEngine {
     this.player.scrapeAmount = 0;
     this.player.inFreePlaza = false;
     this.player.plazaHeading = 0;
+    this.player.inStoreInterior = false;
+    this.player.activeStoreNameJa = '';
     this.player.speedMs = Math.max(25, Math.min(this.player.speedMs, 140 / 3.6));
     this.player.gear = VEHICLE_SPECS[this.player.vehicleType].IS_DIRECT_DRIVE ? 1 : 4;
     this.camState.initialized = false;
@@ -636,6 +648,8 @@ export class HighwayEngine {
     this.player.scrapeAmount = 0;
     this.player.inFreePlaza = false;
     this.player.plazaHeading = 0;
+    this.player.inStoreInterior = false;
+    this.player.activeStoreNameJa = '';
     this.player.speedMs = 120 / 3.6;
     this.player.gear = VEHICLE_SPECS[this.player.vehicleType].IS_DIRECT_DRIVE ? 1 : 4;
     this.player.isReversing = false;
@@ -662,6 +676,10 @@ export class HighwayEngine {
     }
   }
 
+  public setSuddenWeatherEventsEnabled(enabled: boolean): void {
+    this.weather.setSuddenWeatherEventsEnabled(enabled);
+  }
+
   public setCameraMode(mode: CameraMode): void {
     this.camState.mode = mode;
     this.camState.initialized = false;
@@ -686,6 +704,192 @@ export class HighwayEngine {
 
   public setInput(partial: Partial<InputState>): void {
     Object.assign(this.input, partial);
+  }
+
+  public getMinimapData(out: MinimapData): void {
+    const isAttract = this.attractMode && !this.running;
+    const inViaduct = !isAttract && this.player.jctState?.phase === 'viaduct';
+    const inJctBranch = !isAttract && this.player.jctState?.phase === 'highway';
+    const inIcLocal = !isAttract && Boolean(this.player.icLocalState);
+
+    out.activeMode = inIcLocal
+      ? 'ic_local'
+      : inViaduct
+        ? 'jct_viaduct'
+        : inJctBranch
+          ? 'jct_branch'
+          : 'highway';
+    out.speedKmh = isAttract ? 120 : Math.abs(this.player.speedMs) * 3.6;
+
+    const refS = isAttract
+      ? this.attractS
+      : this.player.icLocalState?.crossDir && this.player.icLocalState.turnedSigS !== null
+        ? this.player.icLocalState.turnedSigS
+        : this.player.s;
+
+    let poseX = 0;
+    let poseZ = 0;
+    let poseYaw = 0;
+    if (isAttract) {
+      poseX = roadCenterX(refS);
+      poseZ = -refS;
+      poseYaw = -Math.atan2(roadCenterDX(refS), 1);
+    } else {
+      const pose = getPlayerWorldPose(this.player);
+      poseX = pose.x;
+      poseZ = pose.z;
+      poseYaw = pose.yaw;
+    }
+
+    const fwdX = -Math.sin(poseYaw);
+    const fwdZ = -Math.cos(poseYaw);
+    const rightX = Math.cos(poseYaw);
+    const rightZ = -Math.sin(poseYaw);
+
+    out.kilometerPost = inIcLocal
+      ? Math.max(0, (refS - getIcLocalStartS()) / 1000)
+      : inJctBranch
+        ? Math.max(0, (refS - getJctBranchStartS()) / 1000)
+        : ROUTE_START_KM_POST + refS / 1000;
+
+    // 1. Road centerline samples in player-heading coordinates
+    let rpCount = 0;
+    const maxRp = out.roadPoints.length;
+    if (inViaduct && this.player.jctState) {
+      const worldS = this.player.jctState.worldS;
+      for (let i = 0; i < 20 && rpCount < maxRp; i++) {
+        const t = i / 19;
+        const p = sampleJctOverpassWorld(worldS, t, 0);
+        const vx = p.x - poseX;
+        const vz = p.z - poseZ;
+        out.roadPoints[rpCount].dx = vx * rightX + vz * rightZ;
+        out.roadPoints[rpCount].dz = vx * fwdX + vz * fwdZ;
+        rpCount++;
+      }
+    } else {
+      const behindM = inIcLocal ? 75 : 60;
+      const aheadM = inIcLocal ? 240 : 380;
+      const stepM = 20;
+      const startSample = Math.floor((refS - behindM) / stepM) * stepM;
+      const endSample = refS + aheadM;
+      for (let s = startSample; s <= endSample && rpCount < maxRp; s += stepM) {
+        const clampedS = inIcLocal
+          ? Math.max(getIcLocalStartS() - 5, Math.min(getIcLocalEndS() + 25, s))
+          : s;
+        const vx = roadCenterX(clampedS) - poseX;
+        const vz = -clampedS - poseZ;
+        out.roadPoints[rpCount].dx = vx * rightX + vz * rightZ;
+        out.roadPoints[rpCount].dz = vx * fwdX + vz * fwdZ;
+        rpCount++;
+      }
+    }
+    out.roadPointCount = rpCount;
+
+    // 2. IC Local cross-streets & roadside enterable stores
+    let sigCount = 0;
+    let storeCount = 0;
+    if (inIcLocal) {
+      const localS0 = getIcLocalStartS();
+      for (let i = 0; i < IC_LOCAL_SIG_DISTANCES.length && sigCount < out.signals.length; i++) {
+        const sigS = localS0 + IC_LOCAL_SIG_DISTANCES[i];
+        const vx = roadCenterX(sigS) - poseX;
+        const vz = -sigS - poseZ;
+        const sigYaw = -Math.atan2(roadCenterDX(sigS), 1);
+        out.signals[sigCount].dx = vx * rightX + vz * rightZ;
+        out.signals[sigCount].dz = vx * fwdX + vz * fwdZ;
+        out.signals[sigCount].yawRel = sigYaw - poseYaw;
+        sigCount++;
+      }
+
+      for (let i = 0; i < LOCAL_STORE_SLOTS.length && storeCount < out.stores.length; i++) {
+        const slot = LOCAL_STORE_SLOTS[i];
+        const sCenter = localS0 + slot.uCenter;
+        if (Math.abs(sCenter - refS) > 280) continue;
+        const dxRoad = roadCenterDX(sCenter);
+        const lenXZ = Math.hypot(dxRoad, 1);
+        const rRoadX = 1 / lenXZ;
+        const rRoadZ = dxRoad / lenXZ;
+        const sYaw = -Math.atan2(dxRoad, 1);
+        const anchorOff = getStoreAnchorOffset(slot.side);
+        const specStore = STORE_INTERIOR_SPECS[slot.type];
+        // Center of store lot in store-local X is midway between backWallX and lotFrontX
+        const midLocX = (specStore.backWallX + specStore.lotFrontX) * 0.5;
+        const latOff = anchorOff - slot.side * midLocX;
+        const wx = roadCenterX(sCenter) + rRoadX * latOff;
+        const wz = -sCenter + rRoadZ * latOff;
+        const vx = wx - poseX;
+        const vz = wz - poseZ;
+        out.stores[storeCount].dx = vx * rightX + vz * rightZ;
+        out.stores[storeCount].dz = vx * fwdX + vz * fwdZ;
+        out.stores[storeCount].yawRel = sYaw - poseYaw;
+        out.stores[storeCount].halfW = (specStore.lotFrontX - specStore.backWallX) * 0.5;
+        out.stores[storeCount].halfL = specStore.lotHalfZ;
+        out.stores[storeCount].type = slot.type;
+        storeCount++;
+      }
+    }
+    out.signalCount = sigCount;
+    out.storeCount = storeCount;
+
+    // 3. Active surrounding traffic blips
+    const maxRangeSq = (inIcLocal ? 210 : 340) ** 2;
+    let tCount = 0;
+    const maxBlips = out.trafficBlips.length;
+    const pushPool = (pool: typeof this.traffic.sameDirPool, isOncoming: boolean) => {
+      for (let i = 0; i < pool.length && tCount < maxBlips; i++) {
+        const tv = pool[i];
+        if (!tv.active) continue;
+        const vx = tv.rig.root.position.x - poseX;
+        const vz = tv.rig.root.position.z - poseZ;
+        if (vx * vx + vz * vz > maxRangeSq) continue;
+        out.trafficBlips[tCount].dx = vx * rightX + vz * rightZ;
+        out.trafficBlips[tCount].dz = vx * fwdX + vz * fwdZ;
+        out.trafficBlips[tCount].kind =
+          tv.archetype === TrafficArchetype.PatrolCar
+            ? 'patrol'
+            : isOncoming
+              ? 'oncoming'
+              : 'same';
+        tCount++;
+      }
+    };
+    pushPool(this.traffic.sameDirPool, false);
+    pushPool(this.traffic.oncomingPool, true);
+    out.trafficCount = tCount;
+
+    // 4. Next milestone or branch terminus marker
+    if (inIcLocal) {
+      const endS = getIcLocalEndS();
+      const vx = roadCenterX(endS) - poseX;
+      const vz = -endS - poseZ;
+      out.milestoneLabel = this.player.icLocalState!.milestone.nameJa;
+      out.milestoneDistM = Math.max(0, Math.round(endS - refS));
+      out.milestoneType = 'ic';
+      out.milestoneDx = vx * rightX + vz * rightZ;
+      out.milestoneDz = vx * fwdX + vz * fwdZ;
+      out.milestoneActive = true;
+    } else if (inJctBranch || inViaduct) {
+      const endS = getJctBranchEndS();
+      out.milestoneLabel = this.player.jctState!.milestone.nameJa;
+      out.milestoneDistM = inJctBranch
+        ? Math.max(0, Math.round(endS - refS))
+        : Math.max(0, Math.round((1 - this.player.jctState!.t) * getJctCurveLength() + JCT_BRANCH_LENGTH_M));
+      out.milestoneType = 'jct';
+      out.milestoneDx = 0;
+      out.milestoneDz = out.milestoneDistM;
+      out.milestoneActive = inJctBranch && out.milestoneDistM <= 360;
+    } else {
+      const nextM = getNextMilestoneAhead(refS);
+      out.milestoneLabel = nextM.milestone.nameJa;
+      out.milestoneDistM = Math.max(0, Math.round(nextM.distM));
+      out.milestoneType = nextM.milestone.type;
+      const ms = nextM.milestone.sPos;
+      const vx = roadCenterX(ms) - poseX;
+      const vz = -ms - poseZ;
+      out.milestoneDx = vx * rightX + vz * rightZ;
+      out.milestoneDz = vx * fwdX + vz * fwdZ;
+      out.milestoneActive = nextM.distM <= 420;
+    }
   }
 
   private pushSafetyBanner = (msg: Omit<SafetyBannerMessage, 'id'>): void => {
@@ -1150,9 +1354,11 @@ export class HighwayEngine {
         ? (offBounds.activeSa.type as 'sa' | 'pa')
         : null;
     const regionName = inIcLocal
-      ? this.player.icLocalState!.crossDir !== 0
-        ? `${this.player.icLocalState!.milestone.nameJa} 交差道路（${this.player.icLocalState!.crossDir < 0 ? '左折' : '右折'}走行中）`
-        : `${this.player.icLocalState!.milestone.nameJa} 一般道（残り ${(icLocalRemainingM / 1000).toFixed(2)}km）`
+      ? this.player.inStoreInterior && this.player.activeStoreNameJa
+        ? `${this.player.activeStoreNameJa}（店内進入中）`
+        : this.player.icLocalState!.crossDir !== 0
+          ? `${this.player.icLocalState!.milestone.nameJa} 交差道路（${this.player.icLocalState!.crossDir < 0 ? '左折' : '右折'}走行中）`
+          : `${this.player.icLocalState!.milestone.nameJa} 一般道（残り ${(icLocalRemainingM / 1000).toFixed(2)}km）`
       : inJctBranch
         ? `${this.player.jctState!.milestone.nameJa} 連絡道（残り ${(jctBranchRemainingM / 1000).toFixed(2)}km）`
         : inViaduct
@@ -1239,6 +1445,8 @@ export class HighwayEngine {
       inIcRamp: offBounds.inIcRamp,
       inIcLocal,
       icLocalRemainingM,
+      inStoreInterior: this.player.inStoreInterior,
+      activeStoreNameJa: this.player.activeStoreNameJa,
       inJctRamp: Boolean(inViaduct) || offBounds.inJctRamp,
       inJctBranch,
       jctBranchRemainingM,

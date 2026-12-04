@@ -20,6 +20,7 @@ export function createCameraState(): CameraRuntimeState {
     camLagY: 0,
     camLagZ: 0,
     camLongOffset: 0,
+    storeCamBlend: 0,
     initialized: false,
     desiredCamPos: new THREE.Vector3(),
     desiredCamLook: new THREE.Vector3(),
@@ -132,9 +133,16 @@ export function updateCameraRig(
     }
 
     // Always keep the vehicle dead-center horizontally on screen across lane changes and curves
-    const baseBehind = isBike ? (isMobileLandscape ? 4.4 : 4.7) : isMobileLandscape ? 5.55 : 5.85;
+    const targetInterior = !isAttract && player.inStoreInterior ? 1 : 0;
+    cam.storeCamBlend = THREE.MathUtils.damp(cam.storeCamBlend, targetInterior, 7, dt);
+    const outerBehind = isBike ? (isMobileLandscape ? 4.4 : 4.7) : isMobileLandscape ? 5.55 : 5.85;
+    const innerBehind = isBike ? 3.15 : 3.55;
+    const baseBehind = THREE.MathUtils.lerp(outerBehind, innerBehind, cam.storeCamBlend);
     const distBehind = baseBehind + speedNorm * 0.4 + cam.camLongOffset - player.camImpactZ * 1.4;
-    const height = (isBike ? 1.82 : isMobileLandscape ? 2.06 : 2.18) + speedNorm * 0.06;
+    const outerHeight = isBike ? 1.82 : isMobileLandscape ? 2.06 : 2.18;
+    const innerHeight = isBike ? 1.38 : 1.48;
+    const height = THREE.MathUtils.lerp(outerHeight, innerHeight, cam.storeCamBlend) + speedNorm * 0.06;
+    const lookH = THREE.MathUtils.lerp(isBike ? 0.96 : 1.08, isBike ? 0.84 : 0.88, cam.storeCamBlend);
     cam.desiredCamPos.set(
       carX - fwdX * distBehind + microVib * 0.35,
       cam.camLagY + height + microVib * 0.45,
@@ -142,7 +150,7 @@ export function updateCameraRig(
     );
     cam.desiredCamLook.set(
       carX + fwdX * 22,
-      cam.camLagY + (isBike ? 0.96 : 1.08) + Math.sin(carPitch) * 22,
+      cam.camLagY + lookH + Math.sin(carPitch) * 22,
       carZ + fwdZ * 22,
     );
     cam.camPos.copy(cam.desiredCamPos);

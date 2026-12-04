@@ -8,7 +8,7 @@ import {
   updateLedBoardCanvas,
 } from './textures';
 import { CollisionVfxSystem } from './world/collisionVfx';
-import { rebuildWorldRibbons } from './world/ribbonBuilder';
+import { rebuildFarCitySkyline, rebuildWorldRibbons } from './world/ribbonBuilder';
 import {
   getActiveJctBranch,
   getJctBranchEndS,
@@ -38,6 +38,7 @@ export {
   getIcLocalEndS,
   getIcLocalSignalInfo,
   isIcLocalCurbGap,
+  isIcLocalCurbGapSide,
   roadCenterX,
   roadCenterDX,
   roadElevationY,
@@ -64,6 +65,7 @@ export class HighwayWorld {
   private particlesEnabled = false;
   private dynamicLightsEnabled = false;
   private lastBaseSeg = Number.NaN;
+  private lastFarCityBucket = Number.NaN;
   private ledMessageTimer = 0;
   private ledMessageIdx = 0;
   private elapsedTime = 0;
@@ -114,6 +116,10 @@ export class HighwayWorld {
     this.scenery.glarePaddleMesh.visible = true;
     this.scenery.localPoleMesh.visible = false;
     for (const hm of this.scenery.localBuildingMeshes) hm.visible = false;
+    for (const sm of this.scenery.localStoreMeshes) sm.visible = false;
+    for (const sim of this.scenery.localStoreInteriorMeshes) sim.visible = false;
+    for (const sgm of this.scenery.localStoreGlassMeshes) sgm.visible = false;
+    for (const pc of this.scenery.localParkedCarPool) pc.rig.root.visible = false;
     for (const s of this.scenery.localSignalPool) s.visible = false;
 
     const branchSeed = milestone
@@ -173,6 +179,7 @@ export class HighwayWorld {
     }
 
     this.lastBaseSeg = Number.NaN;
+    this.lastFarCityBucket = Number.NaN;
   }
 
   public setIcLocalBranch(
@@ -202,6 +209,9 @@ export class HighwayWorld {
       this.scenery.glarePaddleMesh.visible = false;
       this.scenery.localPoleMesh.visible = true;
       for (const hm of this.scenery.localBuildingMeshes) hm.visible = true;
+      for (const sm of this.scenery.localStoreMeshes) sm.visible = true;
+      for (const sim of this.scenery.localStoreInteriorMeshes) sim.visible = true;
+      for (const sgm of this.scenery.localStoreGlassMeshes) sgm.visible = true;
       for (const g of this.scenery.gantries) g.group.visible = false;
       this.scenery.lampPoleMesh.visible = false;
       this.scenery.lampBulbMesh.visible = false;
@@ -214,6 +224,10 @@ export class HighwayWorld {
       this.scenery.glarePaddleMesh.visible = true;
       this.scenery.localPoleMesh.visible = false;
       for (const hm of this.scenery.localBuildingMeshes) hm.visible = false;
+      for (const sm of this.scenery.localStoreMeshes) sm.visible = false;
+      for (const sim of this.scenery.localStoreInteriorMeshes) sim.visible = false;
+      for (const sgm of this.scenery.localStoreGlassMeshes) sgm.visible = false;
+      for (const pc of this.scenery.localParkedCarPool) pc.rig.root.visible = false;
       for (const s of this.scenery.localSignalPool) s.visible = false;
       this.scenery.gantries.forEach((g, idx) => {
         g.group.visible = true;
@@ -235,6 +249,7 @@ export class HighwayWorld {
     }
 
     this.lastBaseSeg = Number.NaN;
+    this.lastFarCityBucket = Number.NaN;
   }
 
   public update(
@@ -258,6 +273,12 @@ export class HighwayWorld {
     if (baseSeg !== this.lastBaseSeg) {
       this.lastBaseSeg = baseSeg;
       rebuildWorldRibbons(this.scenery, baseSeg);
+    }
+
+    const farBucket = Math.floor(playerS / 50);
+    if (farBucket !== this.lastFarCityBucket) {
+      this.lastFarCityBucket = farBucket;
+      rebuildFarCitySkyline(this.scenery, playerS);
     }
 
     const activeJctBranch = getActiveJctBranch();
@@ -360,6 +381,34 @@ export class HighwayWorld {
     this.scenery.delMat.emissiveIntensity = 0.35 + reflectorGlow * (fx.bloom ? 1.55 : 0.8);
 
     this.scenery.lampBulbMat.emissiveIntensity = weatherParams.lampIntensity * (fx.bloom ? 4.2 : 3.0);
+
+    const nightGlow = THREE.MathUtils.clamp(weatherParams.lampIntensity, 0, 1.2);
+    const buildingBloomBoost = fx.bloom ? 1.0 : 0.78;
+    (this.scenery.cityMansionMesh.material as THREE.MeshStandardMaterial).emissiveIntensity =
+      nightGlow * 1.32 * buildingBloomBoost;
+    (this.scenery.cityTowerMesh.material as THREE.MeshStandardMaterial).emissiveIntensity =
+      nightGlow * 1.44 * buildingBloomBoost;
+    (this.scenery.cityFactoryMesh.material as THREE.MeshStandardMaterial).emissiveIntensity =
+      nightGlow * 0.92 * buildingBloomBoost;
+    this.scenery.farCityMat.emissiveIntensity = nightGlow * 1.28 * buildingBloomBoost;
+
+    if (this.scenery.localPoleMesh.visible) {
+      const houseGlow = nightGlow * 1.32 * buildingBloomBoost;
+      for (const hm of this.scenery.localBuildingMeshes) {
+        (hm.material as THREE.MeshStandardMaterial).emissiveIntensity = houseGlow;
+      }
+      for (const cm of this.scenery.crossHouseMats) {
+        cm.emissiveIntensity = houseGlow;
+      }
+      const storeGlow = 0.04 + nightGlow * (fx.bloom ? 1.35 : 1.05);
+      for (const sm of this.scenery.localStoreMeshes) {
+        (sm.material as THREE.MeshStandardMaterial).emissiveIntensity = storeGlow;
+      }
+      if (this.scenery.localStoreInteriorMeshes.length > 0) {
+        const interiorMat = this.scenery.localStoreInteriorMeshes[0].material as THREE.MeshStandardMaterial;
+        interiorMat.emissiveIntensity = 0.56 + nightGlow * (fx.bloom ? 0.65 : 0.48);
+      }
+    }
 
     this.ledMessageTimer += dt;
     if (this.ledMessageTimer > 6.5 && ledMessages.length > 0) {

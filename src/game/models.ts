@@ -27,3 +27,8 @@ export {
   createStreetLamp,
   createStreetLampGeos,
 } from './models/highwayProps';
+
+export {
+  createLocalHousePrototypes,
+  createLocalStorePrototypes,
+} from './models/localBuildings';

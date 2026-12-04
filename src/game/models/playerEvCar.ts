@@ -9,10 +9,12 @@ import {
   createCurvedBumperGeo,
   createCurvedGlassGeo,
   createDetailedWheel,
+  createSideWindowGeo,
   createSmoothExtrudedShape,
   sharedDarkRimMat,
   sharedDarkTrimMat,
   sharedInteriorMat,
+  sharedMirrorGlassMat,
   sharedWindowGlassMat,
 } from './sharedParts';
 
@@ -165,6 +167,32 @@ export function createPlayerEvCar(
   rearGlass.renderOrder = 2;
   bodyPivot.add(rearGlass);
 
+  for (const side of [-1, 1] as const) {
+    const bPillar = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.4, 4, 10), sharedDarkTrimMat);
+    bPillar.scale.set(0.68, 1, 1.5);
+    bPillar.position.set(side * 0.72, 0.99, 0.16);
+    bPillar.rotation.z = side * 0.25;
+    bodyPivot.add(bPillar);
+
+    const sideWinGeo = createSideWindowGeo(
+      side,
+      -0.31,
+      -0.93,
+      0.78,
+      1.68,
+      0.78,
+      1.18,
+      0.785,
+      0.65,
+      0.025,
+      16,
+      8,
+    );
+    const sideWin = new THREE.Mesh(sideWinGeo, sharedWindowGlassMat);
+    sideWin.renderOrder = 2;
+    bodyPivot.add(sideWin);
+  }
+
   // 3. Aero Side Skirts, Curved Carbon Splitter, Side Air Curtains & Active Rear Aero Spoiler / 6-Fin Diffuser
   const frontLip = new THREE.Mesh(createCurvedBumperGeo(2.04, 0.055, 0.42, 0.15), carbonMat);
   frontLip.position.set(0, 0.15, -2.42);
@@ -172,12 +200,12 @@ export function createPlayerEvCar(
 
   for (const side of [-1, 1]) {
     const intakePocket = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.08), sharedInteriorMat);
-    intakePocket.position.set(side * 0.78, 0.32, -2.33);
+    intakePocket.position.set(side * 0.78, 0.32, -2.43);
     intakePocket.rotation.y = side * -0.18;
     bodyPivot.add(intakePocket);
 
     const cyanBlade = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.02, 0.09), evCyanMat);
-    cyanBlade.position.set(side * 0.78, 0.32, -2.34);
+    cyanBlade.position.set(side * 0.78, 0.32, -2.445);
     cyanBlade.rotation.y = side * -0.18;
     bodyPivot.add(cyanBlade);
   }
@@ -239,6 +267,10 @@ export function createPlayerEvCar(
     pod.rotation.z = Math.PI / 2;
     pod.position.set(side * 0.99, 0.84, -0.68);
     bodyPivot.add(pod);
+
+    const camLens = new THREE.Mesh(new THREE.CircleGeometry(0.024, 12), sharedMirrorGlassMat);
+    camLens.position.set(side * 1.05, 0.84, -0.65);
+    bodyPivot.add(camLens);
   }
 
   // Full-Width Multi-Pixel Front EV Lightblade & Matrix Projector Cubes
@@ -249,14 +281,14 @@ export function createPlayerEvCar(
     roughness: 0.14,
   });
   const frontBlade = new THREE.Mesh(createCurvedBumperGeo(1.68, 0.032, 0.05, 0.06), headLightEmissiveMat);
-  frontBlade.position.set(0, 0.51, -2.37);
+  frontBlade.position.set(0, 0.51, -2.425);
   bodyPivot.add(frontBlade);
 
   for (const side of [-1, 1]) {
     for (let px = 0; px < 3; px++) {
       const matrixCube = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.025, 4, 8), headLightEmissiveMat);
       matrixCube.rotation.z = Math.PI / 2;
-      matrixCube.position.set(side * (0.62 + px * 0.075), 0.555, -2.35);
+      matrixCube.position.set(side * (0.62 + px * 0.075), 0.555, -2.445);
       bodyPivot.add(matrixCube);
     }
   }
@@ -273,11 +305,11 @@ export function createPlayerEvCar(
     side: THREE.DoubleSide,
   });
   const headLightBeamLeft = new THREE.Mesh(beamGeo, beamMat);
-  headLightBeamLeft.position.set(-0.74, 0.52, -2.37);
+  headLightBeamLeft.position.set(-0.74, 0.52, -2.47);
   bodyPivot.add(headLightBeamLeft);
 
   const headLightBeamRight = new THREE.Mesh(beamGeo, beamMat);
-  headLightBeamRight.position.set(0.74, 0.52, -2.37);
+  headLightBeamRight.position.set(0.74, 0.52, -2.47);
   bodyPivot.add(headLightBeamRight);
 
   // Full-Width Futuristic Rear LED Lightblade + Curved Rear Fascia
@@ -289,19 +321,19 @@ export function createPlayerEvCar(
   });
   const rearFascia = new THREE.Mesh(createCurvedBumperGeo(1.86, 0.16, 0.05, 0.04), sharedDarkTrimMat);
   rearFascia.rotation.y = Math.PI;
-  rearFascia.position.set(0, 0.65, 2.31);
+  rearFascia.position.set(0, 0.65, 2.39);
   bodyPivot.add(rearFascia);
 
   const rearBlade = new THREE.Mesh(createCurvedBumperGeo(1.76, 0.042, 0.035, 0.04), tailLightMaterial);
   rearBlade.rotation.y = Math.PI;
-  rearBlade.position.set(0, 0.67, 2.345);
+  rearBlade.position.set(0, 0.67, 2.425);
   bodyPivot.add(rearBlade);
 
   const rearPlate = new THREE.Mesh(
     new THREE.PlaneGeometry(0.36, 0.18),
     new THREE.MeshStandardMaterial({ map: textures.plateWhite, roughness: 0.4 }),
   );
-  rearPlate.position.set(0, 0.46, 2.35);
+  rearPlate.position.set(0, 0.46, 2.435);
   bodyPivot.add(rearPlate);
 
   // Aero Turbine Wheels + Wheel-Well Liners

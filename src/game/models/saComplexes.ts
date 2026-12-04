@@ -227,7 +227,7 @@ export function createSurugaSaComplex(textures: ProceduralTexturePack): THREE.Gr
 
   addFuelStation(group, -41.2, -52, 0xea580c, 0x0284c7);
   addEvChargerStation(group, -42.5, 58);
-  addPlazaParkedVehicles(group, -41.5, -21.5, [-28, -12, 6, 22, 38], [-24, 4, 30]);
+  addPlazaParkedVehicles(group, -41.5, -21.5, [-28, -12, 6, 22, 38], [-24, 4, 30], textures);
   addPlayerParkingBay(group, PARKING_BAY_COORDS.sa.laneOffset, PARKING_BAY_COORDS.sa.ds);
   addSaExitGate(group, false, textures);
   return group;
@@ -330,12 +330,12 @@ export function createShimizuPaComplex(textures: ProceduralTexturePack): THREE.G
   vitrineCap.position.set(-34.6, 3.62, 12);
   group.add(vitrineCap);
 
-  const displayCar1 = createParkedVehicleMesh('sports', 0xdc2626);
+  const displayCar1 = createParkedVehicleMesh('sports', 0xdc2626, textures);
   displayCar1.position.set(-34.5, 0.41, 8.5);
   displayCar1.rotation.y = 0.25;
   group.add(displayCar1);
 
-  const displayCar2 = createParkedVehicleMesh('sports', 0x0284c7);
+  const displayCar2 = createParkedVehicleMesh('sports', 0x0284c7, textures);
   displayCar2.position.set(-34.5, 0.41, 15.5);
   displayCar2.rotation.y = -0.25;
   group.add(displayCar2);
@@ -389,7 +389,7 @@ export function createShimizuPaComplex(textures: ProceduralTexturePack): THREE.G
   signBoard.position.set(-35.4, 8.2, -4);
   group.add(signBoard);
 
-  addPlazaParkedVehicles(group, -29.2, -17.8, [-28, -14, 14, 26], [-22, 4, 28]);
+  addPlazaParkedVehicles(group, -29.2, -17.8, [-28, -14, 14, 26], [-22, 4, 28], textures);
   addPlayerParkingBay(group, PARKING_BAY_COORDS.pa.laneOffset, PARKING_BAY_COORDS.pa.ds);
   addSaExitGate(group, true, textures);
   return group;
@@ -515,7 +515,7 @@ export function createShizuokaSaComplex(textures: ProceduralTexturePack): THREE.
 
   addFuelStation(group, -41.2, -52, 0xb91c1c, 0xf8fafc);
   addEvChargerStation(group, -42.5, 58);
-  addPlazaParkedVehicles(group, -41.5, -21.5, [-28, -12, 10, 26, 42], [-22, 8, 34]);
+  addPlazaParkedVehicles(group, -41.5, -21.5, [-28, -12, 10, 26, 42], [-22, 8, 34], textures);
   addPlayerParkingBay(group, PARKING_BAY_COORDS.sa.laneOffset, PARKING_BAY_COORDS.sa.ds);
   addSaExitGate(group, false, textures);
   return group;
@@ -627,7 +627,7 @@ export function createKakegawaPaComplex(textures: ProceduralTexturePack): THREE.
   signBoard.position.set(-35.2, 7.6, 0);
   group.add(signBoard);
 
-  addPlazaParkedVehicles(group, -29.2, -17.8, [-22, -8, 10, 22], [-18, 10]);
+  addPlazaParkedVehicles(group, -29.2, -17.8, [-22, -8, 10, 22], [-18, 10], textures);
   addPlayerParkingBay(group, PARKING_BAY_COORDS.pa.laneOffset, PARKING_BAY_COORDS.pa.ds);
   addSaExitGate(group, true, textures);
   return group;
@@ -769,7 +769,7 @@ export function createHamamatsuSaComplex(textures: ProceduralTexturePack): THREE
 
   addFuelStation(group, -41.2, -52, 0x0284c7, 0xf97316);
   addEvChargerStation(group, -42.5, 58);
-  addPlazaParkedVehicles(group, -41.5, -21.5, [-26, -10, 10, 26, 40], [-20, 8, 36]);
+  addPlazaParkedVehicles(group, -41.5, -21.5, [-26, -10, 10, 26, 40], [-20, 8, 36], textures);
   addPlayerParkingBay(group, PARKING_BAY_COORDS.sa.laneOffset, PARKING_BAY_COORDS.sa.ds);
   addSaExitGate(group, false, textures);
   return group;

@@ -23,6 +23,7 @@ import {
   CarFront,
   ChevronDown,
   ChevronUp,
+  CloudLightning,
   CloudSun,
   Flame,
   Gauge,
@@ -51,6 +52,7 @@ interface StartModalProps {
   weatherMode: WeatherMode;
   liveWeather: LiveWeatherInfo | null;
   liveWeatherLoading: boolean;
+  suddenWeatherEnabled: boolean;
   trafficDensity: TrafficDensity;
   qualityMode: QualityMode;
   gpuTier: GpuTier;
@@ -60,6 +62,7 @@ interface StartModalProps {
   onSelectPaint: (paint: CarPaintId) => void;
   onSelectWeather: (mode: WeatherMode) => void;
   onSyncGeoWeather: () => void;
+  onToggleSuddenWeather: () => void;
   onSelectTraffic: (density: TrafficDensity) => void;
   onSelectQuality: (mode: QualityMode) => void;
   onSelectGraphicsPreset: (preset: 'ultra' | 'igpu' | 'standard') => void;
@@ -81,6 +84,7 @@ export const StartModal: React.FC<StartModalProps> = ({
   weatherMode,
   liveWeather,
   liveWeatherLoading,
+  suddenWeatherEnabled,
   trafficDensity,
   qualityMode,
   gpuTier,
@@ -90,6 +94,7 @@ export const StartModal: React.FC<StartModalProps> = ({
   onSelectPaint,
   onSelectWeather,
   onSyncGeoWeather,
+  onToggleSuddenWeather,
   onSelectTraffic,
   onSelectQuality,
   onSelectGraphicsPreset,
@@ -445,6 +450,33 @@ export const StartModal: React.FC<StartModalProps> = ({
                 </div>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={onToggleSuddenWeather}
+              className={`w-full flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                suddenWeatherEnabled
+                  ? 'bg-amber-950/35 border-amber-500/40 text-slate-100 hover:border-amber-400/60'
+                  : 'bg-[#090d15] border-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <CloudLightning
+                  className={`w-4 h-4 shrink-0 ${suddenWeatherEnabled ? 'text-amber-400' : 'text-slate-500'}`}
+                />
+                <span className="font-semibold truncate">突発気象（雷雨・ゲリラ豪雨・濃霧・横風）</span>
+                <span className="text-[10px] text-slate-400 hidden sm:inline whitespace-nowrap">
+                  ※ON時も頻度控えめ
+                </span>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded text-[11px] font-bold shrink-0 ${
+                  suddenWeatherEnabled ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {suddenWeatherEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
           </div>
 
           {/* Controls Summary */}

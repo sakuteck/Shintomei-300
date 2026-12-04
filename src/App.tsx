@@ -24,6 +24,7 @@ import {
   IcClearSummary,
   InputState,
   LiveWeatherInfo,
+  MinimapData,
   QualityMode,
   SafetyBannerMessage,
   TelemetrySnapshot,
@@ -129,6 +130,8 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   jctBranchRemainingM: 0,
   inIcLocal: false,
   icLocalRemainingM: 0,
+  inStoreInterior: false,
+  activeStoreNameJa: '',
   leanDeg: 0,
   brakeHeat: 0,
   inParkingBay: false,
@@ -168,6 +171,8 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cinemaHudHidden, setCinemaHudHidden] = useState(false);
   const [showFps, setShowFps] = useState(true);
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [suddenWeatherEnabled, setSuddenWeatherEnabled] = useState(true);
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [banner, setBanner] = useState<SafetyBannerMessage | null>({
@@ -465,6 +470,14 @@ export default function App() {
     void syncLiveWeather(true, true);
   }, [syncLiveWeather]);
 
+  const handleToggleSuddenWeather = useCallback(() => {
+    setSuddenWeatherEnabled((prev) => {
+      const next = !prev;
+      engineRef.current?.setSuddenWeatherEventsEnabled(next);
+      return next;
+    });
+  }, []);
+
   const handleSelectCamera = useCallback((mode: CameraMode) => {
     setCameraMode(mode);
     engineRef.current?.setCameraMode(mode);
@@ -588,9 +601,16 @@ export default function App() {
     engineRef.current?.setInput(partial);
   }, []);
 
+  const getMinimapData = useCallback((out: MinimapData): boolean => {
+    const eng = engineRef.current;
+    if (!eng) return false;
+    eng.getMinimapData(out);
+    return true;
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat && (e.code === 'KeyC' || e.code === 'KeyH' || e.code === 'KeyF' || e.code === 'KeyU' || e.code === 'Escape')) return;
+      if (e.repeat && (e.code === 'KeyC' || e.code === 'KeyH' || e.code === 'KeyF' || e.code === 'KeyU' || e.code === 'KeyM' || e.code === 'Escape')) return;
 
       switch (e.code) {
         case 'KeyW':
@@ -629,6 +649,9 @@ export default function App() {
           break;
         case 'KeyU':
           setCinemaHudHidden((prev) => !prev);
+          break;
+        case 'KeyM':
+          setShowMinimap((prev) => !prev);
           break;
         case 'Escape':
           if (icClearSummary) {
@@ -747,6 +770,7 @@ export default function App() {
           weatherMode={weatherMode}
           liveWeather={liveWeather}
           liveWeatherLoading={liveWeatherLoading}
+          suddenWeatherEnabled={suddenWeatherEnabled}
           cameraMode={cameraMode}
           trafficDensity={trafficDensity}
           qualityMode={qualityMode}
@@ -757,14 +781,18 @@ export default function App() {
           isFullscreen={isFullscreen}
           cinemaHudHidden={cinemaHudHidden}
           showFps={showFps}
+          showMinimap={showMinimap}
           dockCollapsed={dockCollapsed}
+          getMinimapData={getMinimapData}
           onToggleDock={() => setDockCollapsed((v) => !v)}
           onToggleFullscreen={toggleFullscreen}
           onToggleCinemaHud={handleToggleCinemaHud}
           onToggleFps={() => setShowFps((v) => !v)}
+          onToggleMinimap={() => setShowMinimap((v) => !v)}
           onToggleGyro={handleToggleGyro}
           onSelectWeather={handleSelectWeather}
           onSyncGeoWeather={handleSyncGeoWeather}
+          onToggleSuddenWeather={handleToggleSuddenWeather}
           onSelectCamera={handleSelectCamera}
           onSelectTraffic={handleSelectTraffic}
           onSelectQuality={handleSelectQuality}
@@ -793,6 +821,7 @@ export default function App() {
         weatherMode={weatherMode}
         liveWeather={liveWeather}
         liveWeatherLoading={liveWeatherLoading}
+        suddenWeatherEnabled={suddenWeatherEnabled}
         trafficDensity={trafficDensity}
         qualityMode={qualityMode}
         gpuTier={gpuTier}
@@ -802,6 +831,7 @@ export default function App() {
         onSelectPaint={handleSelectPaint}
         onSelectWeather={handleSelectWeather}
         onSyncGeoWeather={handleSyncGeoWeather}
+        onToggleSuddenWeather={handleToggleSuddenWeather}
         onSelectTraffic={handleSelectTraffic}
         onSelectQuality={handleSelectQuality}
         onSelectGraphicsPreset={handleSelectGraphicsPreset}

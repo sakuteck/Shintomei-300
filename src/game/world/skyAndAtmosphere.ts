@@ -172,7 +172,7 @@ export class AtmosphereSystem {
   }
 
   constructor(scene: THREE.Scene, _textures: ProceduralTexturePack) {
-    const skyGeo = new THREE.SphereGeometry(1250, 32, 22);
+    const skyGeo = new THREE.SphereGeometry(2400, 32, 22);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -330,31 +330,32 @@ export class AtmosphereSystem {
       metalness: 0.0,
       envMapIntensity: 0.04,
     });
-    this.groundFloorMesh = new THREE.Mesh(new THREE.PlaneGeometry(3600, 3600), this.groundFloorMat);
+    this.groundFloorMesh = new THREE.Mesh(new THREE.PlaneGeometry(5400, 5400), this.groundFloorMat);
     this.groundFloorMesh.rotation.x = -Math.PI / 2;
     this.groundFloorMesh.position.set(0, -26, 0);
     this.groundFloorMesh.frustumCulled = false;
     scene.add(this.groundFloorMesh);
 
-    const ringGeo = new THREE.CylinderGeometry(1020, 1080, 220, 108, 6, true);
+    const ringGeo = new THREE.CylinderGeometry(2040, 2180, 340, 256, 8, true);
     const rPos = ringGeo.attributes.position as THREE.BufferAttribute;
     const rCol = new Float32Array(rPos.count * 3);
     const cBase = new THREE.Color(0x1f3124);
-    const cMid = new THREE.Color(0x2c4338);
-    const cPeak = new THREE.Color(0x4c6278);
+    const cMid = new THREE.Color(0x2a3f35);
+    const cPeak = new THREE.Color(0x374c5e);
     const cTmp = new THREE.Color();
     for (let i = 0; i < rPos.count; i++) {
       const vx = rPos.getX(i);
       const vy = rPos.getY(i);
       const vz = rPos.getZ(i);
       const ang = Math.atan2(vz, vx);
-      const hNorm = (vy + 110) / 220;
+      const hNorm = (vy + 170) / 340;
       const ridgeH =
-        68 +
-        38 * Math.sin(ang * 5.0 + 0.4) +
-        24 * Math.cos(ang * 11.0 - 0.8) +
-        14 * Math.sin(ang * 23.0 + 1.3);
-      const sculptedY = -65 + hNorm * (52 + ridgeH);
+        76 +
+        34 * Math.sin(ang * 3.0 + 0.45) +
+        24 * Math.cos(ang * 5.0 - 0.85) +
+        11 * Math.sin(ang * 9.0 + 1.25) +
+        4.5 * Math.cos(ang * 14.0 - 0.35);
+      const sculptedY = -98 + hNorm * (72 + ridgeH);
       rPos.setY(i, sculptedY);
 
       if (hNorm < 0.45) {
@@ -484,7 +485,7 @@ export class AtmosphereSystem {
       `,
     });
     this.fujiMesh = new THREE.Mesh(fujiGeo, this.fujiMaterial);
-    this.fujiMesh.scale.set(1.18, 1.0, 0.44);
+    this.fujiMesh.scale.set(1.18 * 1.85, 1.85, 0.44 * 1.85);
     this.fujiMesh.frustumCulled = false;
     scene.add(this.fujiMesh);
 
@@ -693,10 +694,10 @@ export class AtmosphereSystem {
     this.skyMat.uniforms.uTime.value = elapsedTime;
 
     this.groundFloorMesh.position.set(curX, -26, -playerS);
-    this.mountainRingMesh.position.set(curX, -8, -playerS);
+    this.mountainRingMesh.position.set(curX, -14, -playerS);
 
-    const horizonS = playerS + 995;
-    this.fujiMesh.position.set(curX - 108, -28, -horizonS);
+    const horizonS = playerS + 1850;
+    this.fujiMesh.position.set(curX - 200, -48, -horizonS);
     this.fujiMaterial.uniforms.uSunDir.value.copy(this.skyMat.uniforms.uSunDir.value);
     this.fujiMaterial.uniforms.uSunColor.value.copy(weatherParams.sunColor);
     this.fujiMaterial.uniforms.uHorizonColor.value.copy(this.skyMat.uniforms.uHorizonColor.value);

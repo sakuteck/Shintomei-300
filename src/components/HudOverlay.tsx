@@ -7,6 +7,7 @@ import {
   EyeOff,
   Flame,
   Info,
+  Map,
   Maximize2,
   Minimize2,
   Pause,
@@ -24,6 +25,7 @@ import {
   GraphicsSettings,
   InputState,
   LiveWeatherInfo,
+  MinimapData,
   QualityMode,
   SafetyBannerMessage,
   TelemetrySnapshot,
@@ -32,6 +34,7 @@ import {
 } from '../types/game';
 import { DesktopControlDock } from './hud/DesktopControlDock';
 import { MilestoneNavCard } from './hud/MilestoneNavCard';
+import { Minimap } from './hud/Minimap';
 import { MobileBlazingHud } from './hud/MobileBlazingHud';
 import { MobileControlsBar } from './hud/MobileControlsBar';
 
@@ -44,6 +47,7 @@ interface HudOverlayProps {
   weatherMode: WeatherMode;
   liveWeather: LiveWeatherInfo | null;
   liveWeatherLoading: boolean;
+  suddenWeatherEnabled: boolean;
   cameraMode: CameraMode;
   trafficDensity: TrafficDensity;
   qualityMode: QualityMode;
@@ -54,14 +58,18 @@ interface HudOverlayProps {
   isFullscreen: boolean;
   cinemaHudHidden: boolean;
   showFps: boolean;
+  showMinimap: boolean;
   dockCollapsed: boolean;
+  getMinimapData: (out: MinimapData) => boolean;
   onToggleDock: () => void;
   onToggleFullscreen: () => void;
   onToggleCinemaHud: () => void;
   onToggleFps: () => void;
+  onToggleMinimap: () => void;
   onToggleGyro: () => void;
   onSelectWeather: (mode: WeatherMode) => void;
   onSyncGeoWeather: () => void;
+  onToggleSuddenWeather: () => void;
   onSelectCamera: (mode: CameraMode) => void;
   onSelectTraffic: (density: TrafficDensity) => void;
   onSelectQuality: (mode: QualityMode) => void;
@@ -85,6 +93,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   weatherMode,
   liveWeather,
   liveWeatherLoading,
+  suddenWeatherEnabled,
   cameraMode,
   trafficDensity,
   qualityMode,
@@ -95,14 +104,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   isFullscreen,
   cinemaHudHidden,
   showFps,
+  showMinimap,
   dockCollapsed,
+  getMinimapData,
   onToggleDock,
   onToggleFullscreen,
   onToggleCinemaHud,
   onToggleFps,
+  onToggleMinimap,
   onToggleGyro,
   onSelectWeather,
   onSyncGeoWeather,
+  onToggleSuddenWeather,
   onSelectCamera,
   onSelectTraffic,
   onSelectQuality,
@@ -230,6 +243,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               >
                 <Activity className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">FPS</span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMinimap}
+                title={showMinimap ? 'ミニマップをオフ (M)' : 'ミニマップをオン (M)'}
+                aria-label="ミニマップ表示切替"
+                className={`min-w-[34px] min-h-[34px] sm:min-w-[38px] sm:min-h-[38px] px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                  showMinimap
+                    ? 'bg-sky-700/85 hover:bg-sky-600 text-white'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                <Map className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">MAP</span>
               </button>
               {!isMobile && (
                 <button
@@ -395,6 +422,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           activeFxCount={activeFxCount}
           weatherMode={weatherMode}
           liveWeatherLoading={liveWeatherLoading}
+          suddenWeatherEnabled={suddenWeatherEnabled}
           cameraMode={cameraMode}
           trafficDensity={trafficDensity}
           paint={paint}
@@ -403,12 +431,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           onToggleGraphicsFeature={onToggleGraphicsFeature}
           onSelectWeather={onSelectWeather}
           onSyncGeoWeather={onSyncGeoWeather}
+          onToggleSuddenWeather={onToggleSuddenWeather}
           onSelectCamera={onSelectCamera}
           onSelectTraffic={onSelectTraffic}
           onSelectPaint={onSelectPaint}
           onTouchInput={onTouchInput}
         />
       )}
+
+      <Minimap
+        visible={showMinimap && !cinemaHudHidden}
+        isMobile={isMobile}
+        dockCollapsed={dockCollapsed}
+        getMinimapData={getMinimapData}
+      />
     </div>
   );
 };

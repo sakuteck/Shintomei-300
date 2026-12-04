@@ -1,330 +1,30 @@
 import * as THREE from 'three';
+import { TrafficArchetype } from '../../types/game';
 import { ProceduralTexturePack } from '../textures';
+import { createTrafficCar } from './trafficCar';
 import {
-  addMultiElementLightClusters,
-  addSculptedWheelFlares,
-  addWheelArchLiners,
-  buildExtrudedProfile,
-  createCurvedBumperGeo,
-  createCurvedGlassGeo,
-  createDetailedWheel,
   createExhaustTipLatheGeo,
   createSmoothExtrudedShape,
   sharedChromeMat,
-  sharedDarkTrimMat,
-  sharedInteriorMat,
-  sharedMirrorGlassMat,
   sharedRimMat,
   sharedTireGeo,
   sharedTireMat,
 } from './sharedParts';
 
-const _sharedParkedHlMat = new THREE.MeshStandardMaterial({
-  color: 0xf8fafc,
-  emissive: 0xeef6ff,
-  emissiveIntensity: 0.75,
-  roughness: 0.14,
-});
-const _sharedParkedTlMat = new THREE.MeshStandardMaterial({
-  color: 0xdc2626,
-  emissive: 0x991b1b,
-  emissiveIntensity: 0.45,
-  roughness: 0.25,
-});
-const _sharedParkedAmberMat = new THREE.MeshStandardMaterial({
-  color: 0xf59e0b,
-  emissive: 0xd97706,
-  emissiveIntensity: 0.35,
-  roughness: 0.28,
-});
-const _sharedParkedPlateMat = new THREE.MeshStandardMaterial({
-  color: 0xf1f5f9,
-  roughness: 0.35,
-});
-const _sharedCargoMat = new THREE.MeshStandardMaterial({
-  color: 0xdbe2ea,
-  roughness: 0.42,
-  metalness: 0.42,
-});
-const _sharedCargoRibMat = new THREE.MeshStandardMaterial({
-  color: 0x94a3b8,
-  roughness: 0.48,
-  metalness: 0.45,
-});
-
 export function createParkedVehicleMesh(
   kind: 'sedan' | 'kei' | 'sports' | 'truck',
   colorHex: number,
+  textures: ProceduralTexturePack,
 ): THREE.Group {
-  const g = new THREE.Group();
-  const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: colorHex,
-    roughness: kind === 'truck' ? 0.44 : 0.18,
-    metalness: kind === 'truck' ? 0.18 : 0.52,
-    clearcoat: kind === 'truck' ? 0.22 : 0.85,
-    clearcoatRoughness: 0.08,
-  });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0b1626,
-    roughness: 0.05,
-    metalness: 0.22,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-  });
-
-  if (kind === 'truck') {
-    // Sculpted aero Japanese commercial cab
-    const cabShape = new THREE.Shape();
-    cabShape.moveTo(-3.98, 0.48);
-    cabShape.quadraticCurveTo(-4.04, 1.38, -3.96, 1.88);
-    cabShape.quadraticCurveTo(-3.84, 2.38, -3.52, 2.48);
-    cabShape.lineTo(-2.12, 2.48);
-    cabShape.lineTo(-2.08, 0.48);
-    cabShape.closePath();
-    g.add(new THREE.Mesh(createSmoothExtrudedShape(cabShape, 2.24, 0.075, 5, 20), bodyMat));
-
-    // Aero cab roof wind deflector
-    const deflectorShape = new THREE.Shape();
-    deflectorShape.moveTo(-3.38, 2.48);
-    deflectorShape.quadraticCurveTo(-2.85, 3.04, -2.08, 3.24);
-    deflectorShape.lineTo(-2.08, 2.48);
-    deflectorShape.closePath();
-    g.add(new THREE.Mesh(createSmoothExtrudedShape(deflectorShape, 2.08, 0.045, 4, 16), bodyMat));
-
-    // Recessed front grille & chrome surround bars
-    const grille = new THREE.Mesh(createCurvedBumperGeo(1.74, 0.42, 0.12, 0.04), sharedDarkTrimMat);
-    grille.position.set(0, 1.08, -4.02);
-    g.add(grille);
-    for (const gy of [0.98, 1.12, 1.24]) {
-      const slat = new THREE.Mesh(createCurvedBumperGeo(1.56, 0.032, 0.1, 0.035), sharedChromeMat);
-      slat.position.set(0, gy, -4.04);
-      g.add(slat);
-    }
-
-    // Wrap-around lower front bumper + headlights
-    const frontBumper = new THREE.Mesh(createCurvedBumperGeo(2.22, 0.34, 0.2, 0.06), sharedDarkTrimMat);
-    frontBumper.position.set(0, 0.56, -4.04);
-    g.add(frontBumper);
-    for (const sx of [-0.82, 0.82]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.17, 0.1), _sharedParkedHlMat);
-      hl.position.set(sx, 0.78, -4.02);
-      g.add(hl);
-    }
-
-    // Panoramic curved windshield + side cab windows + dual mirror arms
-    const wind = new THREE.Mesh(createCurvedGlassGeo(1.96, 0.82, 0.055, 0.02, 16, 8), glassMat);
-    wind.rotation.x = -Math.PI / 2 + 0.18;
-    wind.position.set(0, 1.9, -3.96);
-    g.add(wind);
-
-    for (const side of [-1, 1]) {
-      const sideWin = new THREE.Mesh(createCurvedGlassGeo(1.15, 0.72, 0.02, 0.01, 10, 4), glassMat);
-      sideWin.rotation.z = side * Math.PI * 0.5;
-      sideWin.position.set(side * 1.13, 1.92, -3.05);
-      g.add(sideWin);
-
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.32, 8), sharedChromeMat);
-      arm.rotation.z = Math.PI / 2;
-      arm.position.set(side * 1.22, 1.96, -3.72);
-      g.add(arm);
-
-      const mirrorCap = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.18, 6, 10), sharedDarkTrimMat);
-      mirrorCap.position.set(side * 1.36, 1.88, -3.75);
-      g.add(mirrorCap);
-    }
-
-    // Chamfered aluminum van box with structural vertical ribs & side underrun guards
-    const cargoShape = new THREE.Shape();
-    cargoShape.moveTo(-1.95, 0.68);
-    cargoShape.lineTo(-1.95, 3.28);
-    cargoShape.lineTo(4.28, 3.28);
-    cargoShape.lineTo(4.28, 0.68);
-    cargoShape.closePath();
-    g.add(new THREE.Mesh(createSmoothExtrudedShape(cargoShape, 2.38, 0.06, 4, 8), _sharedCargoMat));
-
-    for (let rz = -1.6; rz <= 4.0; rz += 0.92) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(2.41, 2.48, 0.055), _sharedCargoRibMat);
-      rib.position.set(0, 1.98, rz);
-      g.add(rib);
-    }
-
-    for (const side of [-1, 1]) {
-      for (const railY of [0.46, 0.64]) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.07, 2.95), sharedChromeMat);
-        bar.position.set(side * 1.06, railY, -0.35);
-        g.add(bar);
-      }
-      for (const cz of [-1.82, 4.18]) {
-        const marker = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.14), _sharedParkedAmberMat);
-        marker.position.set(side * 1.18, 3.22, cz);
-        g.add(marker);
-      }
-    }
-
-    // Rear taillights + bumper + plates
-    for (const side of [-1, 1]) {
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.15, 0.08), _sharedParkedTlMat);
-      tl.position.set(side * 0.78, 0.62, 4.32);
-      g.add(tl);
-    }
-
-    // Steerable front + tandem dual rear wheels
-    for (const sx of [-1.02, 1.02]) {
-      const { hubCarrier } = createDetailedWheel(sx < 0, false, false);
-      hubCarrier.scale.setScalar(1.22);
-      hubCarrier.position.set(sx, 0.42, -2.85);
-      g.add(hubCarrier);
-    }
-    for (const wz of [1.58, 2.95]) {
-      for (const sx of [-1.04, 1.04]) {
-        const { hubCarrier: outerW } = createDetailedWheel(sx < 0, false, false);
-        outerW.scale.setScalar(1.22);
-        outerW.position.set(sx, 0.42, wz);
-        g.add(outerW);
-
-        const innerTire = new THREE.Mesh(sharedTireGeo, sharedTireMat);
-        innerTire.scale.set(1.18, 1.22, 1.22);
-        innerTire.position.set(sx - Math.sign(sx) * 0.31, 0.42, wz);
-        g.add(innerTire);
-      }
-    }
-  } else {
-    const len = kind === 'kei' ? 3.38 : kind === 'sports' ? 4.62 : 4.58;
-    const wid = kind === 'kei' ? 1.56 : kind === 'sports' ? 1.88 : 1.82;
-    const h = kind === 'sports' ? 1.24 : kind === 'kei' ? 1.58 : 1.4;
-    const wb = len * 0.31;
-
-    // Sculpted Bézier silhouette profile (Pt[0] = z along road, Pt[1] = y)
-    const bodyShape = new THREE.Shape();
-    bodyShape.moveTo(-len * 0.495, 0.24);
-    bodyShape.quadraticCurveTo(-len * 0.51, 0.54, -len * 0.465, 0.66);
-    bodyShape.quadraticCurveTo(-len * 0.3, 0.78, -len * 0.19, 0.8);
-    if (kind === 'kei') {
-      bodyShape.lineTo(-len * 0.08, h - 0.04);
-      bodyShape.lineTo(len * 0.38, h - 0.04);
-      bodyShape.quadraticCurveTo(len * 0.47, h * 0.72, len * 0.495, 0.76);
-    } else if (kind === 'sports') {
-      bodyShape.quadraticCurveTo(-len * 0.02, h + 0.01, len * 0.12, h - 0.02);
-      bodyShape.quadraticCurveTo(len * 0.33, 0.94, len * 0.48, 0.82);
-    } else {
-      bodyShape.quadraticCurveTo(-len * 0.05, h - 0.02, len * 0.15, h - 0.02);
-      bodyShape.quadraticCurveTo(len * 0.31, 0.9, len * 0.475, 0.84);
-    }
-    bodyShape.quadraticCurveTo(len * 0.51, 0.56, len * 0.485, 0.26);
-    bodyShape.lineTo(-len * 0.495, 0.24);
-    bodyShape.closePath();
-    g.add(new THREE.Mesh(createSmoothExtrudedShape(bodyShape, wid, 0.058, 5, 22), bodyMat));
-
-    // Wheel arch liners & flared arches
-    const wheelCoords: [number, number, boolean, boolean][] = [
-      [-wid * 0.46, -wb, true, true],
-      [wid * 0.46, -wb, true, false],
-      [-wid * 0.46, wb, false, true],
-      [wid * 0.46, wb, false, false],
-    ];
-    addWheelArchLiners(g, wheelCoords, 0.31);
-    addSculptedWheelFlares(g, wheelCoords, bodyMat, 0.31);
-
-    // Greenhouse wrap-around curved glass
-    const windLen = kind === 'kei' ? 0.62 : 0.86;
-    const wind = new THREE.Mesh(createCurvedGlassGeo(wid * 0.77, windLen, 0.046, 0.02, 16, 8), glassMat);
-    wind.rotation.x = -Math.PI / 2 + (kind === 'kei' ? 0.62 : 0.45);
-    wind.position.set(0, h - 0.23, -len * 0.14);
-    g.add(wind);
-
-    const rearWin = new THREE.Mesh(createCurvedGlassGeo(wid * 0.75, 0.64, 0.04, 0.018, 14, 6), glassMat);
-    rearWin.rotation.x = Math.PI / 2 - (kind === 'kei' ? 0.25 : 0.42);
-    rearWin.position.set(0, h - 0.22, len * 0.31);
-    g.add(rearWin);
-
-    for (const side of [-1, 1]) {
-      const sideGlass = new THREE.Mesh(createCurvedGlassGeo(len * 0.36, 0.34, 0.03, 0.01, 12, 4), glassMat);
-      sideGlass.rotation.y = Math.PI / 2;
-      sideGlass.rotation.z = side * 0.22;
-      sideGlass.position.set(side * (wid * 0.415), h - 0.21, len * 0.08);
-      g.add(sideGlass);
-
-      // Sculpted aerodynamic wing mirrors
-      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.04), sharedDarkTrimMat);
-      stalk.position.set(side * (wid * 0.48), 0.84, -len * 0.12);
-      g.add(stalk);
-
-      const mirrorCap = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.08, 6, 10), bodyMat);
-      mirrorCap.rotation.z = Math.PI / 2;
-      mirrorCap.position.set(side * (wid * 0.535), 0.86, -len * 0.11);
-      g.add(mirrorCap);
-
-      const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.062), sharedMirrorGlassMat);
-      mirrorGlass.position.set(side * (wid * 0.535), 0.86, -len * 0.068);
-      g.add(mirrorGlass);
-    }
-
-    // Wrap-around front & rear bumpers + front grille + plates
-    const fBumper = new THREE.Mesh(createCurvedBumperGeo(wid * 0.94, 0.22, 0.18, 0.08), bodyMat);
-    fBumper.position.set(0, 0.28, -len * 0.49);
-    g.add(fBumper);
-
-    const grille = new THREE.Mesh(createCurvedBumperGeo(wid * 0.44, 0.17, 0.07, 0.035), sharedDarkTrimMat);
-    grille.position.set(0, 0.45, -len * 0.5);
-    g.add(grille);
-
-    const grilleTrim = new THREE.Mesh(createCurvedBumperGeo(wid * 0.47, 0.022, 0.075, 0.035), sharedChromeMat);
-    grilleTrim.position.set(0, 0.54, -len * 0.502);
-    g.add(grilleTrim);
-
-    const rBumper = new THREE.Mesh(createCurvedBumperGeo(wid * 0.94, 0.24, 0.18, 0.07), sharedDarkTrimMat);
-    rBumper.rotation.y = Math.PI;
-    rBumper.position.set(0, 0.28, len * 0.49);
-    g.add(rBumper);
-
-    for (const pz of [-len * 0.505, len * 0.504]) {
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.02), _sharedParkedPlateMat);
-      plate.position.set(0, 0.38, pz);
-      g.add(plate);
-    }
-
-    // Multi-element headlights & taillights
-    addMultiElementLightClusters(
-      g,
-      wid,
-      len,
-      kind === 'kei' ? 0.62 : 0.58,
-      _sharedParkedHlMat,
-      _sharedParkedTlMat,
-      _sharedParkedAmberMat,
-      _sharedParkedAmberMat,
-      kind === 'sports',
-    );
-
-    if (kind === 'sports') {
-      // Sculpted GT rear spoiler & twin stainless exhausts
-      const wingBlade = new THREE.Mesh(createCurvedBumperGeo(wid * 0.78, 0.042, 0.2, 0.05), sharedDarkTrimMat);
-      wingBlade.rotation.y = Math.PI;
-      wingBlade.position.set(0, 1.05, len * 0.45);
-      g.add(wingBlade);
-
-      for (const sx of [-0.46, 0.46]) {
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.18, 0.14), sharedDarkTrimMat);
-        pylon.position.set(sx, 0.94, len * 0.44);
-        g.add(pylon);
-
-        const tip = new THREE.Mesh(createExhaustTipLatheGeo(0.045, 0.036, 0.16, 20), sharedChromeMat);
-        tip.position.set(sx * 1.15, 0.23, len * 0.495);
-        g.add(tip);
-      }
-    }
-
-    // 10-spoke or 5-spoke alloys + rotors + calipers
-    const wheelScale = kind === 'kei' ? 0.8 : 0.92;
-    for (const [wx, wz, , isLeft] of wheelCoords) {
-      const { hubCarrier } = createDetailedWheel(isLeft, false, kind === 'sports');
-      hubCarrier.scale.setScalar(wheelScale);
-      hubCarrier.position.set(wx, 0.3, wz);
-      g.add(hubCarrier);
-    }
-  }
-
-  return g;
+  const archetype =
+    kind === 'kei'
+      ? TrafficArchetype.KeiWagon
+      : kind === 'sports'
+        ? TrafficArchetype.SportsCoupe
+        : kind === 'truck'
+          ? TrafficArchetype.BoxTruck
+          : TrafficArchetype.Sedan;
+  return createTrafficCar(archetype, colorHex, textures, true).root;
 }
 
 export function createParkedMotorcycleMesh(colorHex = 0xdc2626): THREE.Group {
@@ -587,20 +287,21 @@ export function addPlazaParkedVehicles(
   truckX: number,
   zOffsetsPassenger: number[],
   zOffsetsTruck: number[],
+  textures: ProceduralTexturePack,
 ): void {
   const carColors = [0xdcdfe3, 0x1e293b, 0x991b1b, 0x1d4ed8, 0x64748b, 0xd97706];
   const truckColors = [0xe2e8f0, 0x1d4ed8, 0x15803d, 0x94a3b8];
 
   zOffsetsPassenger.forEach((pz, i) => {
-    const kind = i % 3 === 0 ? 'kei' : 'sedan';
-    const car = createParkedVehicleMesh(kind, carColors[i % carColors.length]);
+    const kind = i % 3 === 0 ? 'kei' : i % 4 === 2 ? 'sports' : 'sedan';
+    const car = createParkedVehicleMesh(kind, carColors[i % carColors.length], textures);
     car.position.set(passengerX, 0.02, pz);
     car.rotation.y = Math.PI / 2;
     group.add(car);
   });
 
   zOffsetsTruck.forEach((tz, i) => {
-    const truck = createParkedVehicleMesh('truck', truckColors[i % truckColors.length]);
+    const truck = createParkedVehicleMesh('truck', truckColors[i % truckColors.length], textures);
     truck.position.set(truckX, 0.02, tz);
     truck.rotation.y = 0.22;
     group.add(truck);

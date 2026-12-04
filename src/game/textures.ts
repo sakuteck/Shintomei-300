@@ -21,17 +21,29 @@ import {
 import {
   createCarbonNormal,
   createCarbonTexture,
+  createFarCityTextures,
   createFujiBackdrop,
   createLicensePlate,
-  createLocalHouseModernTexture,
-  createLocalHouseShopTexture,
-  createLocalHouseTradTexture,
   createSoundBarrierTexture,
   createTeaFieldTerrainTexture,
-  createUrbanFactoryTexture,
-  createUrbanMansionTexture,
-  createUrbanTowerTexture,
+  createUrbanFactoryTextures,
+  createUrbanMansionTextures,
+  createUrbanTowerTextures,
 } from './textures/environmentTextures';
+import {
+  createLocalHouseApartTextures,
+  createLocalHouseCubeTextures,
+  createLocalHouseHippedTextures,
+  createLocalHouseModernTextures,
+  createLocalHouseShopTextures,
+  createLocalHouseTradTextures,
+  createStoreDrugstoreTextures,
+  createStoreFamiresTextures,
+  createStoreGasStationTextures,
+  createStoreInteriorTextures,
+  createStoreKonbiniTextures,
+  createStoreSupermarketTextures,
+} from './textures/localTownTextures';
 import {
   createFacilitySignTexture,
   createHamamatsuFacadeTexture,
@@ -82,12 +94,22 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
   const teaTerrainTexture = createTeaFieldTerrainTexture(maxAniso);
   teaTerrainTexture.repeat.set(3, 1);
   const soundBarrierTexture = createSoundBarrierTexture(maxAniso);
-  const urbanMansionTexture = createUrbanMansionTexture(maxAniso);
-  const urbanTowerTexture = createUrbanTowerTexture(maxAniso);
-  const urbanFactoryTexture = createUrbanFactoryTexture(maxAniso);
-  const localHouseModernTexture = createLocalHouseModernTexture(maxAniso);
-  const localHouseTradTexture = createLocalHouseTradTexture(maxAniso);
-  const localHouseShopTexture = createLocalHouseShopTexture(maxAniso);
+  const urbanMansion = createUrbanMansionTextures(maxAniso);
+  const urbanTower = createUrbanTowerTextures(maxAniso);
+  const urbanFactory = createUrbanFactoryTextures(maxAniso);
+  const farCity = createFarCityTextures(maxAniso);
+  const localHouseModern = createLocalHouseModernTextures(maxAniso);
+  const localHouseTrad = createLocalHouseTradTextures(maxAniso);
+  const localHouseShop = createLocalHouseShopTextures(maxAniso);
+  const localHouseHipped = createLocalHouseHippedTextures(maxAniso);
+  const localHouseCube = createLocalHouseCubeTextures(maxAniso);
+  const localHouseApart = createLocalHouseApartTextures(maxAniso);
+  const storeSupermarket = createStoreSupermarketTextures(maxAniso);
+  const storeKonbini = createStoreKonbiniTextures(maxAniso);
+  const storeFamires = createStoreFamiresTextures(maxAniso);
+  const storeGasStation = createStoreGasStationTextures(maxAniso);
+  const storeDrugstore = createStoreDrugstoreTextures(maxAniso);
+  const storeInterior = createStoreInteriorTextures(maxAniso);
   const carbonTexture = createCarbonTexture(maxAniso);
   carbonTexture.repeat.set(4, 4);
   const carbonNormalTexture = createCarbonNormal(maxAniso);
@@ -206,12 +228,38 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
     tunnelWallTexture,
     teaTerrainTexture,
     soundBarrierTexture,
-    urbanMansionTexture,
-    urbanTowerTexture,
-    urbanFactoryTexture,
-    localHouseModernTexture,
-    localHouseTradTexture,
-    localHouseShopTexture,
+    urbanMansionTexture: urbanMansion.albedo,
+    urbanMansionEmissive: urbanMansion.emissive,
+    urbanTowerTexture: urbanTower.albedo,
+    urbanTowerEmissive: urbanTower.emissive,
+    urbanFactoryTexture: urbanFactory.albedo,
+    urbanFactoryEmissive: urbanFactory.emissive,
+    farCityAlbedo: farCity.albedo,
+    farCityEmissive: farCity.emissive,
+    localHouseModernTexture: localHouseModern.albedo,
+    localHouseModernEmissive: localHouseModern.emissive,
+    localHouseTradTexture: localHouseTrad.albedo,
+    localHouseTradEmissive: localHouseTrad.emissive,
+    localHouseShopTexture: localHouseShop.albedo,
+    localHouseShopEmissive: localHouseShop.emissive,
+    localHouseHippedTexture: localHouseHipped.albedo,
+    localHouseHippedEmissive: localHouseHipped.emissive,
+    localHouseCubeTexture: localHouseCube.albedo,
+    localHouseCubeEmissive: localHouseCube.emissive,
+    localHouseApartTexture: localHouseApart.albedo,
+    localHouseApartEmissive: localHouseApart.emissive,
+    storeSupermarketAlbedo: storeSupermarket.albedo,
+    storeSupermarketEmissive: storeSupermarket.emissive,
+    storeKonbiniAlbedo: storeKonbini.albedo,
+    storeKonbiniEmissive: storeKonbini.emissive,
+    storeFamiresAlbedo: storeFamires.albedo,
+    storeFamiresEmissive: storeFamires.emissive,
+    storeGasStationAlbedo: storeGasStation.albedo,
+    storeGasStationEmissive: storeGasStation.emissive,
+    storeDrugstoreAlbedo: storeDrugstore.albedo,
+    storeDrugstoreEmissive: storeDrugstore.emissive,
+    storeInteriorAlbedo: storeInterior.albedo,
+    storeInteriorEmissive: storeInterior.emissive,
     carbonTexture,
     carbonNormalTexture,
     neopasaFacadeTexture,
@@ -249,12 +297,38 @@ export function createProceduralTexturePack(renderer: THREE.WebGLRenderer): Proc
       tunnelWallTexture.dispose();
       teaTerrainTexture.dispose();
       soundBarrierTexture.dispose();
-      urbanMansionTexture.dispose();
-      urbanTowerTexture.dispose();
-      urbanFactoryTexture.dispose();
-      localHouseModernTexture.dispose();
-      localHouseTradTexture.dispose();
-      localHouseShopTexture.dispose();
+      urbanMansion.albedo.dispose();
+      urbanMansion.emissive.dispose();
+      urbanTower.albedo.dispose();
+      urbanTower.emissive.dispose();
+      urbanFactory.albedo.dispose();
+      urbanFactory.emissive.dispose();
+      farCity.albedo.dispose();
+      farCity.emissive.dispose();
+      localHouseModern.albedo.dispose();
+      localHouseModern.emissive.dispose();
+      localHouseTrad.albedo.dispose();
+      localHouseTrad.emissive.dispose();
+      localHouseShop.albedo.dispose();
+      localHouseShop.emissive.dispose();
+      localHouseHipped.albedo.dispose();
+      localHouseHipped.emissive.dispose();
+      localHouseCube.albedo.dispose();
+      localHouseCube.emissive.dispose();
+      localHouseApart.albedo.dispose();
+      localHouseApart.emissive.dispose();
+      storeSupermarket.albedo.dispose();
+      storeSupermarket.emissive.dispose();
+      storeKonbini.albedo.dispose();
+      storeKonbini.emissive.dispose();
+      storeFamires.albedo.dispose();
+      storeFamires.emissive.dispose();
+      storeGasStation.albedo.dispose();
+      storeGasStation.emissive.dispose();
+      storeDrugstore.albedo.dispose();
+      storeDrugstore.emissive.dispose();
+      storeInterior.albedo.dispose();
+      storeInterior.emissive.dispose();
       carbonTexture.dispose();
       carbonNormalTexture.dispose();
       neopasaFacadeTexture.dispose();
