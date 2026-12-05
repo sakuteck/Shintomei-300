@@ -252,6 +252,11 @@ export class HighwayWorld {
     this.lastFarCityBucket = Number.NaN;
   }
 
+  public forceRebuild(): void {
+    this.lastBaseSeg = Number.NaN;
+    this.lastFarCityBucket = Number.NaN;
+  }
+
   public update(
     playerS: number,
     playerLaneOffset: number,
@@ -275,7 +280,7 @@ export class HighwayWorld {
       rebuildWorldRibbons(this.scenery, baseSeg);
     }
 
-    const farBucket = Math.floor(playerS / 50);
+    const farBucket = Math.floor(playerS / 15);
     if (farBucket !== this.lastFarCityBucket) {
       this.lastFarCityBucket = farBucket;
       rebuildFarCitySkyline(this.scenery, playerS);

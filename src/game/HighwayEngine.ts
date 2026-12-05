@@ -30,6 +30,7 @@ import {
   LED_BOARD_MESSAGES,
   ROUTE_START_KM_POST,
   ROUTE_TOTAL_LENGTH_M,
+  SHIN_TOMEI_ROUTE,
   STANDARD_GRAPHICS_SETTINGS,
   ULTRA_GRAPHICS_SETTINGS,
   VEHICLE_SPECS,
@@ -37,6 +38,7 @@ import {
 } from './constants';
 import { HighwayAudioEngine } from './audio';
 import {
+  getFacilityProfileAt,
   getIcLocalEndS,
   getIcLocalStartS,
   getJctBranchEndS,
@@ -45,12 +47,18 @@ import {
   getNextMilestoneAhead,
   getOffMainlineBounds,
   getSurfaceSlopeAt,
+  getUrbanDensityAt,
   HighwayWorld,
   isTunnelAt,
   roadCenterDX,
   roadCenterX,
   sampleJctOverpassWorld,
 } from './highwayWorld';
+import {
+  mainRoadCenterDX,
+  mainRoadCenterX,
+  smoothstep,
+} from './world/routeGeometry';
 import {
   LOCAL_STORE_SLOTS,
   STORE_INTERIOR_SPECS,
@@ -212,7 +220,7 @@ export class HighwayEngine {
     this.fog = new THREE.FogExp2(this.weather.curFogColor.getHex(), this.weather.curFogDensity);
     this.scene.fog = this.fog;
 
-    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.15, 2600);
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.15, 3800);
 
     // Dynamic Real-Time Horizon-Sky-Tunnel PMREM Environment Map
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -287,6 +295,7 @@ export class HighwayEngine {
     this.audio = new HighwayAudioEngine();
     this.traffic.initPools(this.scene, this.textures);
     this.resetTrafficPositions();
+    this.syncWorldAtPosition(this.attractMode ? this.attractS : this.player.s, true);
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleOrientationChange);
@@ -297,6 +306,90 @@ export class HighwayEngine {
     }
     this.lastTimeMs = performance.now();
     this.scheduleNextFrame();
+  }
+
+  private syncWorldAtPosition(targetS: number, compileShaders = false): void {
+    const isAttractActive = this.attractMode && !this.running;
+    if (isAttractActive) {
+      syncAttractCarTransform(
+        this.player,
+        this.playerCar,
+        this.player.vehicleType,
+        this.weather.activeWeather,
+        targetS,
+        120 / 3.6,
+        this.brakePointLight,
+        this.exhaustFlashLight,
+        0,
+      );
+      updateCameraRig(
+        this.camState,
+        this.camera,
+        this.player,
+        this.playerCar,
+        this.player.vehicleType,
+        this.deviceMode,
+        this.input,
+        0,
+        targetS,
+      );
+    } else {
+      syncPlayerCarTransform(this.player, this.playerCar, 0, 0);
+      updateCameraRig(
+        this.camState,
+        this.camera,
+        this.player,
+        this.playerCar,
+        this.player.vehicleType,
+        this.deviceMode,
+        this.input,
+        0,
+      );
+    }
+
+    const baseFuji =
+      this.weather.activeWeather === ActiveWeather.Clear
+        ? 0.94
+        : this.weather.activeWeather === ActiveWeather.Sunset
+          ? 0.8
+          : 0.0;
+    const fujiOpacity =
+      baseFuji *
+      (1 - this.weather.curTunnelBlend * 0.9) *
+      (1 - Math.min(0.95, this.weather.weatherEventIntensity * 0.95));
+
+    this.world.forceRebuild();
+    this.world.update(
+      targetS,
+      isAttractActive ? 0 : this.player.laneOffset,
+      0,
+      0,
+      this.graphicsSettings,
+      {
+        rainAmount: this.weather.curRainAmount,
+        lampIntensity: this.weather.curLampIntensity,
+        asphaltRoughness: this.weather.curAsphaltRoughness,
+        asphaltEnvIntensity: this.weather.curAsphaltEnv,
+        fujiOpacity,
+        fogColorHex: this.weather.curFogColor.getHex(),
+        skyZenith: this.weather.curSkyZenith,
+        skyHorizon: this.weather.curSkyHorizon,
+        sunColor: this.weather.curSunColor,
+        sunElevation: this.weather.curSunElevation,
+        starIntensity: this.weather.curStarIntensity,
+        tunnelBlend: this.weather.curTunnelBlend,
+      },
+      LED_BOARD_MESSAGES,
+      {
+        carYaw: -Math.atan2(roadCenterDX(targetS), 1),
+        carPitch: Math.atan(getSurfaceSlopeAt(targetS, 0)),
+        crosswindNorm: 0,
+        lightningFlash: 0,
+      },
+    );
+    if (compileShaders && !this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
   }
 
   private initComposer(w: number, h: number): void {
@@ -372,7 +465,7 @@ export class HighwayEngine {
         this.attractMode = false;
         this.camState.initialized = false;
         this.resetTrafficPositions(this.player.s);
-        syncPlayerCarTransform(this.player, this.playerCar, 0, 0);
+        this.syncWorldAtPosition(this.player.s, false);
       }
       this.audio.init();
     }
@@ -385,9 +478,10 @@ export class HighwayEngine {
     if (enabled) {
       this.attractS = 40;
       this.resetTrafficPositions(this.attractS);
+      this.syncWorldAtPosition(this.attractS, false);
     } else {
       this.resetTrafficPositions(this.player.s);
-      syncPlayerCarTransform(this.player, this.playerCar, 0, 0);
+      this.syncWorldAtPosition(this.player.s, false);
     }
   }
 
@@ -573,6 +667,7 @@ export class HighwayEngine {
     this.attractS = 40;
     this.camState.initialized = false;
     this.resetTrafficPositions(this.attractMode ? this.attractS : this.player.s);
+    this.syncWorldAtPosition(this.attractMode ? this.attractS : this.player.s, false);
     this.pushSafetyBanner({
       title: '【走行スタート】海老名南JCT(KP0.0) 〜 豊田東JCT(KP253.2)',
       body: '全33施設を実距離で再現！GTカー・EV・バイクそれぞれの加速特性とSA/PA構内自由走行・5km JCT連絡道・IC一般道1km走行を楽しめます。',
@@ -719,6 +814,8 @@ export class HighwayEngine {
         : inJctBranch
           ? 'jct_branch'
           : 'highway';
+    out.activeWeather = this.weather.activeWeather;
+    out.viewRangeM = inIcLocal ? 450 : 1650;
     out.speedKmh = isAttract ? 120 : Math.abs(this.player.speedMs) * 3.6;
 
     const refS = isAttract
@@ -752,40 +849,136 @@ export class HighwayEngine {
         ? Math.max(0, (refS - getJctBranchStartS()) / 1000)
         : ROUTE_START_KM_POST + refS / 1000;
 
-    // 1. Road centerline samples in player-heading coordinates
+    // 1. Wide-range road centerline + corridor scenery samples in player-heading coordinates
     let rpCount = 0;
+    let altCount = 0;
     const maxRp = out.roadPoints.length;
+    const maxAlt = out.altRoadPoints.length;
+
     if (inViaduct && this.player.jctState) {
       const worldS = this.player.jctState.worldS;
-      for (let i = 0; i < 20 && rpCount < maxRp; i++) {
-        const t = i / 19;
+      const viaductUrban = getUrbanDensityAt(worldS);
+      for (let i = 0; i < 18 && rpCount < maxRp; i++) {
+        const t = i / 17;
         const p = sampleJctOverpassWorld(worldS, t, 0);
         const vx = p.x - poseX;
         const vz = p.z - poseZ;
-        out.roadPoints[rpCount].dx = vx * rightX + vz * rightZ;
-        out.roadPoints[rpCount].dz = vx * fwdX + vz * fwdZ;
-        rpCount++;
+        const rp = out.roadPoints[rpCount++];
+        rp.dx = vx * rightX + vz * rightZ;
+        rp.dz = vx * fwdX + vz * fwdZ;
+        const rX = -p.fwdZ;
+        const rZ = p.fwdX;
+        const rLen = Math.hypot(rX, rZ) || 1;
+        rp.rx = (rX / rLen) * rightX + (rZ / rLen) * rightZ;
+        rp.rz = (rX / rLen) * fwdX + (rZ / rLen) * fwdZ;
+        rp.s = worldS + t * 630;
+        rp.urban = viaductUrban;
+        rp.inTunnel = false;
+        rp.suruga = 0;
+        rp.leftHill = 7.5 * (1 - viaductUrban * 0.85);
+        rp.rightHill = 7.5 * (1 - viaductUrban * 0.85);
+        rp.outerX = -8.4;
+      }
+
+      const endP = sampleJctOverpassWorld(worldS, 1, 0);
+      const endLenXZ = Math.hypot(endP.fwdX, endP.fwdZ) || 1;
+      const eFwdX = endP.fwdX / endLenXZ;
+      const eFwdZ = endP.fwdZ / endLenXZ;
+      const eRX = -eFwdZ;
+      const eRZ = eFwdX;
+      for (let u = 60; u <= 1440 && rpCount < maxRp; u += 60) {
+        const px = endP.x + eFwdX * u;
+        const pz = endP.z + eFwdZ * u;
+        const vx = px - poseX;
+        const vz = pz - poseZ;
+        const rp = out.roadPoints[rpCount++];
+        rp.dx = vx * rightX + vz * rightZ;
+        rp.dz = vx * fwdX + vz * fwdZ;
+        rp.rx = eRX * rightX + eRZ * rightZ;
+        rp.rz = eRX * fwdX + eRZ * fwdZ;
+        rp.s = worldS + 630 + u;
+        rp.urban = viaductUrban * Math.max(0, 1 - u / 700);
+        rp.inTunnel = false;
+        rp.suruga = 0;
+        rp.leftHill = 8.5 * (1 - rp.urban * 0.85);
+        rp.rightHill = 8.5 * (1 - rp.urban * 0.85);
+        rp.outerX = -8.4;
+      }
+
+      // Underlying main Shin-Tomei highway passing below the JCT viaduct
+      for (let ms = worldS - 540; ms <= worldS + 1620 && altCount < maxAlt; ms += 60) {
+        const vx = mainRoadCenterX(ms) - poseX;
+        const vz = -ms - poseZ;
+        const ap = out.altRoadPoints[altCount++];
+        ap.dx = vx * rightX + vz * rightZ;
+        ap.dz = vx * fwdX + vz * fwdZ;
       }
     } else {
-      const behindM = inIcLocal ? 75 : 60;
-      const aheadM = inIcLocal ? 240 : 380;
-      const stepM = 20;
+      const localS0 = inIcLocal ? getIcLocalStartS() : 0;
+      const localEndS = inIcLocal ? getIcLocalEndS() : 0;
+      const branchS0 = inJctBranch ? getJctBranchStartS() : 0;
+      const behindM = inIcLocal ? 180 : 600;
+      const aheadM = inIcLocal ? 580 : 1980;
+      const stepM = inIcLocal ? 20 : 45;
       const startSample = Math.floor((refS - behindM) / stepM) * stepM;
       const endSample = refS + aheadM;
+
       for (let s = startSample; s <= endSample && rpCount < maxRp; s += stepM) {
         const clampedS = inIcLocal
-          ? Math.max(getIcLocalStartS() - 5, Math.min(getIcLocalEndS() + 25, s))
-          : s;
-        const vx = roadCenterX(clampedS) - poseX;
+          ? Math.max(localS0 - 15, Math.min(localEndS + 30, s))
+          : inJctBranch
+            ? Math.max(branchS0 - 10, s)
+            : s;
+        const cx = roadCenterX(clampedS);
+        const dxRoad = roadCenterDX(clampedS);
+        const lenXZ = Math.hypot(dxRoad, 1);
+        const rRoadX = 1 / lenXZ;
+        const rRoadZ = dxRoad / lenXZ;
+        const vx = cx - poseX;
         const vz = -clampedS - poseZ;
-        out.roadPoints[rpCount].dx = vx * rightX + vz * rightZ;
-        out.roadPoints[rpCount].dz = vx * fwdX + vz * fwdZ;
-        rpCount++;
+
+        const rp = out.roadPoints[rpCount++];
+        rp.dx = vx * rightX + vz * rightZ;
+        rp.dz = vx * fwdX + vz * fwdZ;
+        rp.rx = rRoadX * rightX + rRoadZ * rightZ;
+        rp.rz = rRoadX * fwdX + rRoadZ * fwdZ;
+        rp.s = inIcLocal ? clampedS - localS0 : clampedS;
+        rp.urban = inIcLocal ? 0.55 : getUrbanDensityAt(clampedS);
+        rp.inTunnel = !inIcLocal && isTunnelAt(clampedS);
+
+        if (!inIcLocal && !inJctBranch) {
+          const dsSuruga = Math.abs(clampedS - 72000);
+          rp.suruga = dsSuruga < 620 ? 1 - smoothstep(320, 620, dsSuruga) : 0;
+          const prof = getFacilityProfileAt(clampedS);
+          rp.outerX = prof.hasRamp && !prof.rampCollapsed ? prof.outerX : -8.4;
+        } else {
+          rp.suruga = 0;
+          rp.outerX = inIcLocal ? -7.8 : -8.4;
+        }
+
+        if (inIcLocal) {
+          rp.leftHill = 2.0 + Math.sin(clampedS * 0.011);
+          rp.rightHill = 2.0 + Math.cos(clampedS * 0.01);
+        } else {
+          const tunW = rp.inTunnel
+            ? 1.0
+            : isTunnelAt(clampedS + 28) || isTunnelAt(clampedS - 28)
+              ? 0.55
+              : 0;
+          rp.leftHill =
+            (8.5 + 6.5 * Math.sin(clampedS * 0.011) + tunW * 16.0) *
+            (1 - rp.urban * 0.85) *
+            (1 - rp.suruga);
+          rp.rightHill =
+            (8.0 + 5.5 * Math.cos(clampedS * 0.009) + tunW * 16.0) *
+            (1 - rp.urban * 0.85);
+        }
       }
     }
     out.roadPointCount = rpCount;
+    out.altRoadPointCount = altCount;
 
-    // 2. IC Local cross-streets & roadside enterable stores
+    // 2. IC Local cross-streets & roadside enterable stores (widened 450m+ coverage)
     let sigCount = 0;
     let storeCount = 0;
     if (inIcLocal) {
@@ -804,7 +997,7 @@ export class HighwayEngine {
       for (let i = 0; i < LOCAL_STORE_SLOTS.length && storeCount < out.stores.length; i++) {
         const slot = LOCAL_STORE_SLOTS[i];
         const sCenter = localS0 + slot.uCenter;
-        if (Math.abs(sCenter - refS) > 280) continue;
+        if (Math.abs(sCenter - refS) > 620) continue;
         const dxRoad = roadCenterDX(sCenter);
         const lenXZ = Math.hypot(dxRoad, 1);
         const rRoadX = 1 / lenXZ;
@@ -812,7 +1005,6 @@ export class HighwayEngine {
         const sYaw = -Math.atan2(dxRoad, 1);
         const anchorOff = getStoreAnchorOffset(slot.side);
         const specStore = STORE_INTERIOR_SPECS[slot.type];
-        // Center of store lot in store-local X is midway between backWallX and lotFrontX
         const midLocX = (specStore.backWallX + specStore.lotFrontX) * 0.5;
         const latOff = anchorOff - slot.side * midLocX;
         const wx = roadCenterX(sCenter) + rRoadX * latOff;
@@ -831,8 +1023,8 @@ export class HighwayEngine {
     out.signalCount = sigCount;
     out.storeCount = storeCount;
 
-    // 3. Active surrounding traffic blips
-    const maxRangeSq = (inIcLocal ? 210 : 340) ** 2;
+    // 3. Active surrounding traffic blips (wide radar)
+    const maxRangeSq = (inIcLocal ? 480 : 1750) ** 2;
     let tCount = 0;
     const maxBlips = out.trafficBlips.length;
     const pushPool = (pool: typeof this.traffic.sameDirPool, isOncoming: boolean) => {
@@ -857,17 +1049,33 @@ export class HighwayEngine {
     pushPool(this.traffic.oncomingPool, true);
     out.trafficCount = tCount;
 
-    // 4. Next milestone or branch terminus marker
+    // 4. Multiple upcoming facility markers inside wide radar + next milestone footer
+    let mmCount = 0;
+    const maxMm = out.milestoneMarkers.length;
+    const trimName = (raw: string): string =>
+      raw.replace(/／SIC/g, '').replace(/（仮称）/g, '').replace(/スマートIC/g, 'SIC');
+
     if (inIcLocal) {
       const endS = getIcLocalEndS();
       const vx = roadCenterX(endS) - poseX;
       const vz = -endS - poseZ;
+      const dx = vx * rightX + vz * rightZ;
+      const dz = vx * fwdX + vz * fwdZ;
+      const distM = Math.max(0, Math.round(endS - refS));
       out.milestoneLabel = this.player.icLocalState!.milestone.nameJa;
-      out.milestoneDistM = Math.max(0, Math.round(endS - refS));
+      out.milestoneDistM = distM;
       out.milestoneType = 'ic';
-      out.milestoneDx = vx * rightX + vz * rightZ;
-      out.milestoneDz = vx * fwdX + vz * fwdZ;
+      out.milestoneDx = dx;
+      out.milestoneDz = dz;
       out.milestoneActive = true;
+      if (distM <= 580 && mmCount < maxMm) {
+        const mk = out.milestoneMarkers[mmCount++];
+        mk.dx = dx;
+        mk.dz = dz;
+        mk.type = 'ic';
+        mk.shortName = '終点';
+        mk.distM = distM;
+      }
     } else if (inJctBranch || inViaduct) {
       const endS = getJctBranchEndS();
       out.milestoneLabel = this.player.jctState!.milestone.nameJa;
@@ -877,18 +1085,63 @@ export class HighwayEngine {
       out.milestoneType = 'jct';
       out.milestoneDx = 0;
       out.milestoneDz = out.milestoneDistM;
-      out.milestoneActive = inJctBranch && out.milestoneDistM <= 360;
+      out.milestoneActive = inJctBranch && out.milestoneDistM <= 1850;
+      if (out.milestoneActive && mmCount < maxMm) {
+        const vx = roadCenterX(endS) - poseX;
+        const vz = -endS - poseZ;
+        const mk = out.milestoneMarkers[mmCount++];
+        mk.dx = vx * rightX + vz * rightZ;
+        mk.dz = vx * fwdX + vz * fwdZ;
+        mk.type = 'jct';
+        mk.shortName = trimName(out.milestoneLabel);
+        mk.distM = out.milestoneDistM;
+      }
     } else {
       const nextM = getNextMilestoneAhead(refS);
       out.milestoneLabel = nextM.milestone.nameJa;
       out.milestoneDistM = Math.max(0, Math.round(nextM.distM));
       out.milestoneType = nextM.milestone.type;
-      const ms = nextM.milestone.sPos;
-      const vx = roadCenterX(ms) - poseX;
-      const vz = -ms - poseZ;
-      out.milestoneDx = vx * rightX + vz * rightZ;
-      out.milestoneDz = vx * fwdX + vz * fwdZ;
-      out.milestoneActive = nextM.distM <= 420;
+      const msNext = nextM.milestone.sPos;
+      const vxN = roadCenterX(msNext) - poseX;
+      const vzN = -msNext - poseZ;
+      out.milestoneDx = vxN * rightX + vzN * rightZ;
+      out.milestoneDz = vxN * fwdX + vzN * fwdZ;
+      out.milestoneActive = nextM.distM <= 1850;
+
+      for (let i = 0; i < SHIN_TOMEI_ROUTE.length && mmCount < maxMm; i++) {
+        const m = SHIN_TOMEI_ROUTE[i];
+        const ds = m.sPos - refS;
+        if (ds < -450 || ds > 2050) continue;
+        const vx = roadCenterX(m.sPos) - poseX;
+        const vz = -m.sPos - poseZ;
+        const mk = out.milestoneMarkers[mmCount++];
+        mk.dx = vx * rightX + vz * rightZ;
+        mk.dz = vx * fwdX + vz * fwdZ;
+        mk.type = m.type;
+        mk.shortName = trimName(m.nameJa);
+        mk.distM = Math.round(ds);
+      }
+    }
+    out.milestoneMarkersCount = mmCount;
+
+    // 5. Mt. Fuji horizon landmark (visible during Clear / Sunset outside tunnels & IC local)
+    const canSeeFuji =
+      !inIcLocal &&
+      (this.weather.activeWeather === ActiveWeather.Clear ||
+        this.weather.activeWeather === ActiveWeather.Sunset) &&
+      (isAttract || !isTunnelAt(refS));
+    if (canSeeFuji) {
+      const fujiWorldX = roadCenterX(refS) - 240;
+      const fujiWorldZ = -(refS + 1850);
+      const vxF = fujiWorldX - poseX;
+      const vzF = fujiWorldZ - poseZ;
+      out.fujiActive = true;
+      out.fujiDx = vxF * rightX + vzF * rightZ;
+      out.fujiDz = vxF * fwdX + vzF * fwdZ;
+    } else {
+      out.fujiActive = false;
+      out.fujiDx = 0;
+      out.fujiDz = 0;
     }
   }
 

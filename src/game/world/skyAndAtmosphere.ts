@@ -172,7 +172,7 @@ export class AtmosphereSystem {
   }
 
   constructor(scene: THREE.Scene, _textures: ProceduralTexturePack) {
-    const skyGeo = new THREE.SphereGeometry(2400, 32, 22);
+    const skyGeo = new THREE.SphereGeometry(3200, 32, 22);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -330,13 +330,13 @@ export class AtmosphereSystem {
       metalness: 0.0,
       envMapIntensity: 0.04,
     });
-    this.groundFloorMesh = new THREE.Mesh(new THREE.PlaneGeometry(5400, 5400), this.groundFloorMat);
+    this.groundFloorMesh = new THREE.Mesh(new THREE.PlaneGeometry(6800, 6800), this.groundFloorMat);
     this.groundFloorMesh.rotation.x = -Math.PI / 2;
     this.groundFloorMesh.position.set(0, -26, 0);
     this.groundFloorMesh.frustumCulled = false;
     scene.add(this.groundFloorMesh);
 
-    const ringGeo = new THREE.CylinderGeometry(2040, 2180, 340, 256, 8, true);
+    const ringGeo = new THREE.CylinderGeometry(2680, 2850, 360, 256, 8, true);
     const rPos = ringGeo.attributes.position as THREE.BufferAttribute;
     const rCol = new Float32Array(rPos.count * 3);
     const cBase = new THREE.Color(0x1f3124);
@@ -348,7 +348,7 @@ export class AtmosphereSystem {
       const vy = rPos.getY(i);
       const vz = rPos.getZ(i);
       const ang = Math.atan2(vz, vx);
-      const hNorm = (vy + 170) / 340;
+      const hNorm = (vy + 180) / 360;
       const ridgeH =
         76 +
         34 * Math.sin(ang * 3.0 + 0.45) +
@@ -696,8 +696,9 @@ export class AtmosphereSystem {
     this.groundFloorMesh.position.set(curX, -26, -playerS);
     this.mountainRingMesh.position.set(curX, -14, -playerS);
 
-    const horizonS = playerS + 1850;
-    this.fujiMesh.position.set(curX - 200, -48, -horizonS);
+    const horizonS = playerS + 2200;
+    this.fujiMesh.scale.setScalar(1.18);
+    this.fujiMesh.position.set(curX - 235, -52, -horizonS);
     this.fujiMaterial.uniforms.uSunDir.value.copy(this.skyMat.uniforms.uSunDir.value);
     this.fujiMaterial.uniforms.uSunColor.value.copy(weatherParams.sunColor);
     this.fujiMaterial.uniforms.uHorizonColor.value.copy(this.skyMat.uniforms.uHorizonColor.value);

@@ -260,10 +260,17 @@ export function computeTerrainCrossProfile(terS: number, branchS0: number): Terr
   }
 
   const urbanW = getUrbanDensityAt(terS) * (1 - surugaW);
-  const tunnelMountW = isTunnelAt(terS) ? 1.0 : isTunnelAt(terS + 25) || isTunnelAt(terS - 25) ? 0.55 : 0;
+  const tunnelMountW = isTunnelAt(terS)
+    ? 1.0
+    : isTunnelAt(terS + 25) || isTunnelAt(terS - 25)
+      ? 0.72
+      : isTunnelAt(terS + 55) || isTunnelAt(terS - 55)
+        ? 0.36
+        : 0;
+  const tunnelTerrainSuppress = smoothstep(0.0, 0.45, tunnelMountW);
 
-  const viaductWL = smoothstep(0.6, 2.2, tcy) * (1 - rampTerrainW);
-  const viaductWR = smoothstep(0.6, 2.2, tcy);
+  const viaductWL = smoothstep(0.6, 2.2, tcy) * (1 - rampTerrainW) * (1 - tunnelTerrainSuppress);
+  const viaductWR = smoothstep(0.6, 2.2, tcy) * (1 - tunnelTerrainSuppress);
 
   const icNearTer = !getActiveJctBranch() ? getMilestoneNear(terS, 320, 'ic') : null;
   const icExitBasinW = icNearTer
@@ -276,16 +283,16 @@ export function computeTerrainCrossProfile(terS: number, branchS0: number): Terr
       1.5,
       rampTerrainW,
     ) +
-    tunnelMountW * 11.5;
+    tunnelMountW * 16.5;
   const hillRBase =
-    THREE.MathUtils.lerp(8.0 + 5.5 * Math.cos(terS * 0.009), -10, viaductWR) + tunnelMountW * 11.5;
+    THREE.MathUtils.lerp(8.0 + 5.5 * Math.cos(terS * 0.009), -10, viaductWR) + tunnelMountW * 16.5;
   const hillL = THREE.MathUtils.lerp(hillLBase, Math.min(hillLBase, -1.6), urbanW * 0.85);
   const hillR = THREE.MathUtils.lerp(hillRBase, Math.min(hillRBase, -1.6), urbanW * 0.85);
   const farPeakL = THREE.MathUtils.lerp(20 + 14 * Math.sin(terS * 0.0045), -32, surugaW);
   const farPeakR = 19 + 14 * Math.cos(terS * 0.0038);
 
   const terLeftEdgeXFinal = terLeftEdge;
-  const terLeftEdgeY = THREE.MathUtils.lerp(tRampY - 0.08, tcy - 16, viaductWL);
+  const terLeftEdgeY = THREE.MathUtils.lerp(tRampY - 0.08, tcy - 16, viaductWL) + tunnelMountW * 0.9;
   const terLeftMidBase = THREE.MathUtils.lerp(
     THREE.MathUtils.lerp(-30, Math.min(-42, terLeftEdge - 17.5), rampTerrainW),
     -69.5,
@@ -294,7 +301,7 @@ export function computeTerrainCrossProfile(terS: number, branchS0: number): Terr
   const terLeftMidAfterJct = THREE.MathUtils.lerp(terLeftMidBase, Math.min(terLeftMidBase, -42), jctLeftBasinW);
   const terLeftMid = THREE.MathUtils.lerp(terLeftMidAfterJct, Math.min(terLeftMidAfterJct, -90), icExitBasinW);
   const terLeftMidYBase = THREE.MathUtils.lerp(
-    THREE.MathUtils.lerp(tcy + hillL * 0.65, tRampY - 0.05, rampTerrainW),
+    THREE.MathUtils.lerp(tcy + hillL * 0.72, tRampY - 0.05, rampTerrainW),
     tRampY - 0.18,
     surugaW,
   );
@@ -315,9 +322,9 @@ export function computeTerrainCrossProfile(terS: number, branchS0: number): Terr
     jctLeftBasinW,
   );
 
-  const terRightEdgeY = THREE.MathUtils.lerp(tcy - 0.1, tcy - 16, viaductWR);
+  const terRightEdgeY = THREE.MathUtils.lerp(tcy - 0.1, tcy - 16, viaductWR) + tunnelMountW * 0.9;
   const terRightMidX = THREE.MathUtils.lerp(45, 52, jctRightBasinW);
-  const terRightMidYRaw = THREE.MathUtils.lerp(tcy + hillR * 0.6, tcy - 4.6, jctRightBasinW);
+  const terRightMidYRaw = THREE.MathUtils.lerp(tcy + hillR * 0.72, tcy - 4.6, jctRightBasinW);
   const terRightMidY = THREE.MathUtils.lerp(terRightMidYRaw, tcy - 2.6, urbanW);
   const terRightOuterX = THREE.MathUtils.lerp(96, 134, jctRightBasinW);
   const terRightOuterYRaw = THREE.MathUtils.lerp(tcy + hillR * 1.1, tcy - 5.2, jctRightBasinW);

@@ -138,6 +138,20 @@ export interface TelemetrySnapshot {
 export interface MinimapPoint {
   dx: number;
   dz: number;
+  rx: number;
+  rz: number;
+  s: number;
+  urban: number;
+  inTunnel: boolean;
+  suruga: number;
+  leftHill: number;
+  rightHill: number;
+  outerX: number;
+}
+
+export interface MinimapAltPoint {
+  dx: number;
+  dz: number;
 }
 
 export interface MinimapTrafficBlip {
@@ -161,18 +175,35 @@ export interface MinimapStorePad {
   type: 0 | 1 | 2 | 3 | 4;
 }
 
+export interface MinimapMilestoneMarker {
+  dx: number;
+  dz: number;
+  type: 'jct' | 'sa' | 'pa' | 'ic';
+  shortName: string;
+  distM: number;
+}
+
 export interface MinimapData {
   activeMode: 'highway' | 'jct_viaduct' | 'jct_branch' | 'ic_local';
+  activeWeather: ActiveWeather;
+  viewRangeM: number;
   speedKmh: number;
   kilometerPost: number;
   roadPointCount: number;
   roadPoints: MinimapPoint[];
+  altRoadPointCount: number;
+  altRoadPoints: MinimapAltPoint[];
   trafficCount: number;
   trafficBlips: MinimapTrafficBlip[];
   signalCount: number;
   signals: MinimapSignalCross[];
   storeCount: number;
   stores: MinimapStorePad[];
+  milestoneMarkersCount: number;
+  milestoneMarkers: MinimapMilestoneMarker[];
+  fujiActive: boolean;
+  fujiDx: number;
+  fujiDz: number;
   milestoneLabel: string;
   milestoneDistM: number;
   milestoneType: 'jct' | 'sa' | 'pa' | 'ic' | null;

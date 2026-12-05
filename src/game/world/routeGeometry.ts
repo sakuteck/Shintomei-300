@@ -1008,10 +1008,20 @@ export function isTunnelAt(s: number): boolean {
     const u = s - (activeJctBranchAnchor?.s0 ?? 0);
     return (u >= 1350 && u < 1830) || (u >= 3350 && u < 3830);
   }
-  if (s < 650 || getUrbanDensityAt(s) > 0.32) return false;
-  if (getMilestoneNear(s, 650)) return false;
-  const mod = ((s % EXPRESSWAY.TUNNEL_INTERVAL_M) + EXPRESSWAY.TUNNEL_INTERVAL_M) % EXPRESSWAY.TUNNEL_INTERVAL_M;
-  return mod >= 1300 && mod < 1300 + EXPRESSWAY.TUNNEL_LENGTH_M;
+  const interval = EXPRESSWAY.TUNNEL_INTERVAL_M;
+  const blockIdx = Math.floor(s / interval);
+  const mod = s - blockIdx * interval;
+  if (mod < 1300 || mod >= 1300 + EXPRESSWAY.TUNNEL_LENGTH_M) return false;
+
+  const tStart = blockIdx * interval + 1300;
+  const tEnd = tStart + EXPRESSWAY.TUNNEL_LENGTH_M;
+  const tMid = tStart + EXPRESSWAY.TUNNEL_LENGTH_M * 0.5;
+  if (tStart < 650) return false;
+  if (getUrbanDensityAt(tMid) > 0.28 || getUrbanDensityAt(tStart) > 0.35 || getUrbanDensityAt(tEnd) > 0.35) {
+    return false;
+  }
+  if (getMilestoneNear(tMid, 650 + EXPRESSWAY.TUNNEL_LENGTH_M * 0.5)) return false;
+  return true;
 }
 
 export function isSoundBarrierAt(s: number): boolean {

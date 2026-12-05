@@ -106,10 +106,10 @@ export function updateCameraRig(
   if (isBike && !isAttract) {
     totalCamRoll +=
       cam.mode === CameraMode.Hood
-        ? player.roll * 0.48
+        ? player.roll * 0.40
         : cam.mode === CameraMode.Bumper
-          ? player.roll * 0.58
-          : player.roll * 0.16;
+          ? player.roll * 0.48
+          : player.roll * 0.14;
   }
 
   if (cam.mode === CameraMode.Chase) {

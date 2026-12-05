@@ -209,7 +209,7 @@ export function syncPlayerCarTransform(
     w.rotation.x = player.wheelSpinAngle;
   }
   for (const pivot of playerCar.frontSteerPivots) {
-    pivot.rotation.y = -steerInput * (inTightSteerMode ? 0.52 : 0.24);
+    pivot.rotation.y = -player.steer * (inTightSteerMode ? 0.56 : 0.22);
   }
   if (playerCar.throttleGripPivot) {
     playerCar.throttleGripPivot.rotation.x = -player.smoothThrottle * 0.95;
@@ -704,18 +704,20 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     Math.abs(steerInput) < Math.abs(player.steer);
   const steerLambda = isBike
     ? isReleasingOrCounter
-      ? 14.5
-      : 4.6
+      ? 18.0
+      : 10.5
     : isReleasingOrCounter
       ? 10.5
       : 5.4;
   player.steer = THREE.MathUtils.damp(player.steer, steerInput, steerLambda, dt);
   const steerAbs = Math.abs(player.steer);
   const shapedSteer = isBike
-    ? Math.sign(player.steer) * Math.pow(steerAbs, 1.55)
+    ? Math.sign(player.steer) * Math.pow(steerAbs, 1.12)
     : Math.sign(player.steer) * Math.pow(steerAbs, 1.25);
 
-  const steerRollAuthority = THREE.MathUtils.clamp(absSpeedMs / 8.5, 0, 1);
+  const steerRollAuthority = isBike
+    ? THREE.MathUtils.clamp(absSpeedMs / 3.2, 0.28, 1)
+    : THREE.MathUtils.clamp(absSpeedMs / 8.5, 0, 1);
   const gripAfterCrash = 1 - player.impactGripPenalty * 0.48;
   const combinedGrip =
     (isBike ? 1.0 : Math.sqrt(Math.max(0.28, 1 - 0.52 * brake * brake))) * gripAfterCrash;
@@ -731,19 +733,19 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
 
   if (inViaduct && player.jctState) {
     const highSpeedStab = isBike
-      ? THREE.MathUtils.lerp(1.0, 0.76, THREE.MathUtils.clamp((curAbsKmh - 100) / 200, 0, 1))
+      ? THREE.MathUtils.lerp(1.0, 0.80, THREE.MathUtils.clamp((curAbsKmh - 110) / 190, 0, 1))
       : THREE.MathUtils.lerp(1.0, 0.66, THREE.MathUtils.clamp((curAbsKmh - 60) / 240, 0, 1));
     const maxLatSpeed =
-      (isBike ? 10.5 : 7.4) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * highSpeedStab * combinedGrip;
+      (isBike ? 10.8 : 7.4) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * highSpeedStab * combinedGrip;
     const gustLatVel = !inTunnel && absSpeedMs > 4 ? crosswindForce * 0.42 : 0;
     const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed + gustLatVel;
     const latGripLambda =
       absSpeedMs < 0.25
         ? isBike
-          ? 20
+          ? 22
           : 18
         : isBike
-          ? (Math.abs(desiredLatVel) < 0.2 ? 11.5 : 7.5) * roadFriction * gripAfterCrash
+          ? (Math.abs(desiredLatVel) < 0.2 ? 15.0 : 11.5) * roadFriction * gripAfterCrash
           : 4.8 * roadFriction * combinedGrip;
     player.latVel = THREE.MathUtils.damp(player.latVel, desiredLatVel, latGripLambda, dt);
     if (absSpeedMs < 0.08 && Math.abs(player.latVel) < 0.05) player.latVel = 0;
@@ -797,8 +799,8 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       });
     }
   } else if (player.inFreePlaza) {
-    const steerAngleRad = -shapedSteer * (isBike ? 0.5 : 0.62);
-    const effectiveWheelbase = isBike ? Math.max(2.15, spec.WHEELBASE_M) : spec.WHEELBASE_M;
+    const steerAngleRad = -shapedSteer * (isBike ? 0.66 : 0.62);
+    const effectiveWheelbase = isBike ? 1.55 : spec.WHEELBASE_M;
     const yawRate = steerAngleRad * (player.speedMs / effectiveWheelbase) * 1.15;
     player.plazaHeading += yawRate * dt;
     if (player.plazaHeading > Math.PI) player.plazaHeading -= Math.PI * 2;
@@ -861,8 +863,8 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     player.inStoreInterior = false;
     player.activeStoreNameJa = '';
     const minLocalS = getIcLocalStartS() + 0.5;
-    const steerAngleRad = -shapedSteer * (isBike ? 0.56 : 0.64);
-    const effectiveWheelbase = isBike ? Math.max(2.05, spec.WHEELBASE_M) : spec.WHEELBASE_M;
+    const steerAngleRad = -shapedSteer * (isBike ? 0.68 : 0.64);
+    const effectiveWheelbase = isBike ? 1.55 : spec.WHEELBASE_M;
 
     const triggerIcClear = (isCrossStreetClear: boolean) => {
       if (Math.abs(icState.worldS - player.icClearTriggeredForS) <= 300) return;
@@ -1168,16 +1170,16 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       } else {
         icState.heading = THREE.MathUtils.damp(icState.heading, 0, 9.5, dt);
         const maxLatSpeed =
-          (isBike ? 9.5 : 6.8) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * combinedGrip;
+          (isBike ? 10.2 : 6.8) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * combinedGrip;
         const gustLatVel = absSpeedMs > 4 ? crosswindForce * 0.35 : 0;
         const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed + gustLatVel;
         const latGripLambda =
           absSpeedMs < 0.25
             ? isBike
-              ? 20
+              ? 22
               : 18
             : isBike
-              ? (Math.abs(desiredLatVel) < 0.2 ? 12 : 8) * roadFriction
+              ? (Math.abs(desiredLatVel) < 0.2 ? 15.0 : 11.5) * roadFriction
               : 5.5 * roadFriction * combinedGrip;
         player.latVel = THREE.MathUtils.damp(player.latVel, desiredLatVel, latGripLambda, dt);
         if (absSpeedMs < 0.08 && Math.abs(player.latVel) < 0.05) {
@@ -1225,10 +1227,10 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     player.inStoreInterior = false;
     player.activeStoreNameJa = '';
     const highSpeedStab = isBike
-      ? THREE.MathUtils.lerp(1.0, 0.76, THREE.MathUtils.clamp((curAbsKmh - 100) / 200, 0, 1))
+      ? THREE.MathUtils.lerp(1.0, 0.80, THREE.MathUtils.clamp((curAbsKmh - 110) / 190, 0, 1))
       : THREE.MathUtils.lerp(1.0, 0.66, THREE.MathUtils.clamp((curAbsKmh - 60) / 240, 0, 1));
     const maxLatSpeed =
-      (isBike ? 10.5 : 7.4) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * highSpeedStab * combinedGrip;
+      (isBike ? 10.8 : 7.4) * spec.STEER_AUTHORITY * Math.sqrt(roadFriction) * highSpeedStab * combinedGrip;
     const gustLatVel = !inTunnel && absSpeedMs > 4 ? crosswindForce * 0.42 : 0;
     const desiredLatVel = shapedSteer * steerRollAuthority * maxLatSpeed + gustLatVel;
 
@@ -1236,15 +1238,15 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
     const dx1 = roadCenterDX(player.s);
     const dx2 = roadCenterDX(player.s + dsStep);
     const curvature = (dx2 - dx1) / dsStep;
-    const centrifugalPush = curvature * player.speedMs * absSpeedMs * (isBike ? 0.16 : 0.24);
+    const centrifugalPush = curvature * player.speedMs * absSpeedMs * (isBike ? 0.10 : 0.24);
 
     const latGripLambda =
       absSpeedMs < 0.25
         ? isBike
-          ? 20
+          ? 22
           : 18
         : isBike
-          ? (Math.abs(desiredLatVel) < 0.2 ? 11.5 : 7.5) * roadFriction
+          ? (Math.abs(desiredLatVel) < 0.2 ? 15.0 : 11.5) * roadFriction
           : 4.8 * roadFriction * combinedGrip;
     player.latVel = THREE.MathUtils.damp(
       player.latVel,
@@ -1522,7 +1524,7 @@ export function stepPlayerPhysicsSystem(ctx: PlayerPhysicsContext): PhysicsFrame
       : (player.latVel / 6.5) * spec.MAX_ROLL_RAD) +
     player.impactRollVel * (isBike ? 0.055 : 0.032);
   player.pitch = THREE.MathUtils.damp(player.pitch, targetPitch, 9, dt);
-  player.roll = THREE.MathUtils.damp(player.roll, targetRoll, isBike ? 7.5 : 9, dt);
+  player.roll = THREE.MathUtils.damp(player.roll, targetRoll, isBike ? 10.5 : 9, dt);
 
   playerCar.tailLightMaterial.emissiveIntensity = brakeTailActive
     ? 5.2

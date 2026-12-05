@@ -467,54 +467,144 @@ if (uUltraTerrainFx > 0.5) {
     metalness: 0.06,
     side: THREE.BackSide,
   });
-  const tunnelArchGeo = new THREE.CylinderGeometry(8.15, 8.15, 20.6, 28, 3, true, 0, Math.PI);
+  const tunnelSegLen = 23.2;
+  const tunnelArchGeo = new THREE.CylinderGeometry(8.15, 8.15, tunnelSegLen, 30, 3, true, 0, Math.PI);
   tunnelArchGeo.rotateZ(Math.PI / 2);
   tunnelArchGeo.rotateY(Math.PI / 2);
-  const archLGeo = tunnelArchGeo.clone();
-  archLGeo.translate(-0.625, 0.2, 0);
-  const archRGeo = tunnelArchGeo.clone();
-  archRGeo.translate(EXPRESSWAY.ONCOMING_CENTER_X, 0.2, 0);
-  const mergedTunnelArchesGeo = mergeGeometries([archLGeo, archRGeo], false) ?? archLGeo;
+  const archLGeo = tunnelArchGeo.clone().translate(-0.625, 0.25, 0);
+  const archRGeo = tunnelArchGeo.clone().translate(EXPRESSWAY.ONCOMING_CENTER_X, 0.25, 0);
+  // Vertical lower wall skirts (outward-pointing normals so BackSide renders inward into tunnel)
+  const skirtLL = new THREE.PlaneGeometry(tunnelSegLen, 1.8);
+  skirtLL.rotateY(-Math.PI / 2);
+  skirtLL.translate(-0.625 - 8.14, -0.55, 0);
+  const skirtLR = new THREE.PlaneGeometry(tunnelSegLen, 1.8);
+  skirtLR.rotateY(Math.PI / 2);
+  skirtLR.translate(-0.625 + 8.14, -0.55, 0);
+  const skirtRL = new THREE.PlaneGeometry(tunnelSegLen, 1.8);
+  skirtRL.rotateY(-Math.PI / 2);
+  skirtRL.translate(EXPRESSWAY.ONCOMING_CENTER_X - 8.14, -0.55, 0);
+  const skirtRR = new THREE.PlaneGeometry(tunnelSegLen, 1.8);
+  skirtRR.rotateY(Math.PI / 2);
+  skirtRR.translate(EXPRESSWAY.ONCOMING_CENTER_X + 8.14, -0.55, 0);
+  const mergedTunnelArchesGeo =
+    mergeGeometries([archLGeo, archRGeo, skirtLL, skirtLR, skirtRL, skirtRR], false) ?? archLGeo;
   archLGeo.dispose();
   archRGeo.dispose();
+  skirtLL.dispose();
+  skirtLR.dispose();
+  skirtRL.dispose();
+  skirtRR.dispose();
   tunnelArchGeo.dispose();
+
+  // Solid outer rock/concrete barrel shell so tunnels look enclosed even from oblique elevated approaches
+  const outerCasingMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4440,
+    roughness: 0.94,
+    metalness: 0.04,
+  });
+  const outerBarrelGeo = new THREE.CylinderGeometry(8.55, 8.55, tunnelSegLen, 20, 1, true, 0, Math.PI);
+  outerBarrelGeo.rotateZ(Math.PI / 2);
+  outerBarrelGeo.rotateY(Math.PI / 2);
+  const outerL = outerBarrelGeo.clone().translate(-0.625, 0.25, 0);
+  const outerR = outerBarrelGeo.clone().translate(EXPRESSWAY.ONCOMING_CENTER_X, 0.25, 0);
+  const outerSkirtL = new THREE.BoxGeometry(0.45, 2.6, tunnelSegLen).translate(-9.0, -0.9, 0);
+  const outerSkirtR = new THREE.BoxGeometry(0.45, 2.6, tunnelSegLen).translate(24.7, -0.9, 0);
+  const mergedOuterCasingGeo =
+    mergeGeometries([outerL, outerR, outerSkirtL, outerSkirtR], false) ?? outerL;
+  outerBarrelGeo.dispose();
+  outerL.dispose();
+  outerR.dispose();
+  outerSkirtL.dispose();
+  outerSkirtR.dispose();
 
   const tunnelLightParts: THREE.BufferGeometry[] = [];
   for (const lx of [-3.1, 1.85, 13.85, 18.8]) {
     const lg = new THREE.BoxGeometry(0.42, 0.14, 6.5).toNonIndexed();
     if (lg.attributes.uv) lg.deleteAttribute('uv');
-    lg.translate(lx, 7.42, 0);
+    lg.translate(lx, 7.82, 0);
     tunnelLightParts.push(lg);
   }
   const mergedTunnelLightsGeo = mergeGeometries(tunnelLightParts, false) ?? new THREE.BoxGeometry(0.42, 0.14, 6.5);
   tunnelLightParts.forEach((g) => g.dispose());
 
+  // Solid double-walled bellmouth jet-fan ventilation assemblies anchored cleanly into the tunnel ceiling
   const jetFanMat = new THREE.MeshStandardMaterial({
-    color: 0x64748b,
-    metalness: 0.65,
-    roughness: 0.35,
+    color: 0x4b5563,
+    metalness: 0.58,
+    roughness: 0.36,
   });
-  const jetFanCowlGeo = new THREE.CylinderGeometry(0.46, 0.46, 2.35, 12, 1, true);
+  const bellmouthPts: THREE.Vector2[] = [
+    new THREE.Vector2(0.41, -1.04),
+    new THREE.Vector2(0.47, -1.2),
+    new THREE.Vector2(0.56, -1.25),
+    new THREE.Vector2(0.56, -1.16),
+    new THREE.Vector2(0.5, -1.05),
+    new THREE.Vector2(0.5, 1.05),
+    new THREE.Vector2(0.56, 1.16),
+    new THREE.Vector2(0.56, 1.25),
+    new THREE.Vector2(0.47, 1.2),
+    new THREE.Vector2(0.41, 1.04),
+    new THREE.Vector2(0.41, -1.04),
+  ];
+  const jetFanCowlGeo = new THREE.LatheGeometry(bellmouthPts, 20);
   jetFanCowlGeo.rotateX(Math.PI / 2);
-  const jetFanCoreGeo = new THREE.CylinderGeometry(0.32, 0.32, 1.5, 10);
+
+  const hubPts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.82),
+    new THREE.Vector2(0.14, -0.62),
+    new THREE.Vector2(0.21, -0.34),
+    new THREE.Vector2(0.21, 0.44),
+    new THREE.Vector2(0.14, 0.72),
+    new THREE.Vector2(0.0, 0.88),
+  ];
+  const jetFanCoreGeo = new THREE.LatheGeometry(hubPts, 14);
   jetFanCoreGeo.rotateX(Math.PI / 2);
-  const jetFanMountGeo = new THREE.BoxGeometry(0.7, 0.55, 1.4);
+
   const jetFanParts: THREE.BufferGeometry[] = [];
+  const pushFanPart = (src: THREE.BufferGeometry) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    jetFanParts.push(g);
+  };
   for (const fanX of [-2.4, 1.15, 14.55, 18.1]) {
-    for (const [src, y] of [
-      [jetFanCowlGeo, 7.12],
-      [jetFanCoreGeo, 7.12],
-      [jetFanMountGeo, 7.66],
-    ] as const) {
-      const g = src.index ? src.toNonIndexed() : src.clone();
-      if (g.attributes.uv) g.deleteAttribute('uv');
-      g.translate(fanX, y, 0);
-      jetFanParts.push(g);
+    const fanY = 7.12;
+    const cowlClone = jetFanCowlGeo.clone().translate(fanX, fanY, 0);
+    pushFanPart(cowlClone);
+    cowlClone.dispose();
+
+    const coreClone = jetFanCoreGeo.clone().translate(fanX, fanY, 0);
+    pushFanPart(coreClone);
+    coreClone.dispose();
+
+    // 6 pitched axial rotor blades inside the duct
+    for (let b = 0; b < 6; b++) {
+      const ang = (b / 6) * Math.PI * 2;
+      const blade = new THREE.BoxGeometry(0.23, 0.025, 0.16);
+      blade.rotateX(0.46);
+      blade.translate(0.28, 0, 0);
+      blade.rotateZ(ang);
+      blade.translate(fanX, fanY, 0);
+      pushFanPart(blade);
+      blade.dispose();
     }
+
+    // Twin structural hanger legs + saddle bracket extending to y = 8.65 so they embed into curved ceiling
+    const saddle = new THREE.BoxGeometry(0.96, 0.12, 1.48).translate(fanX, 7.62, 0);
+    pushFanPart(saddle);
+    saddle.dispose();
+    for (const sx of [-0.34, 0.34]) {
+      for (const sz of [-0.52, 0.52]) {
+        const strut = new THREE.BoxGeometry(0.11, 1.08, 0.12).translate(fanX + sx, 8.14, sz);
+        pushFanPart(strut);
+        strut.dispose();
+      }
+    }
+    const ceilingPlate = new THREE.BoxGeometry(1.06, 0.14, 1.44).translate(fanX, 8.62, 0);
+    pushFanPart(ceilingPlate);
+    ceilingPlate.dispose();
   }
   jetFanCowlGeo.dispose();
   jetFanCoreGeo.dispose();
-  jetFanMountGeo.dispose();
   const mergedJetFansGeo = mergeGeometries(jetFanParts, false) ?? new THREE.BoxGeometry(0.7, 0.55, 1.4);
   jetFanParts.forEach((g) => g.dispose());
 
@@ -540,21 +630,21 @@ if (uUltraTerrainFx > 0.5) {
   portalShape.lineTo(30.5, 12.6);
   portalShape.lineTo(30.5, -2.0);
   portalShape.lineTo(24.375, -2.0);
-  portalShape.lineTo(24.375, 0.2);
-  portalShape.absarc(EXPRESSWAY.ONCOMING_CENTER_X, 0.2, 8.05, 0, Math.PI, false);
+  portalShape.lineTo(24.375, 0.25);
+  portalShape.absarc(EXPRESSWAY.ONCOMING_CENTER_X, 0.25, 8.05, 0, Math.PI, false);
   portalShape.lineTo(8.275, -2.0);
   portalShape.lineTo(7.425, -2.0);
-  portalShape.lineTo(7.425, 0.2);
-  portalShape.absarc(-0.625, 0.2, 8.05, 0, Math.PI, false);
+  portalShape.lineTo(7.425, 0.25);
+  portalShape.absarc(-0.625, 0.25, 8.05, 0, Math.PI, false);
   portalShape.lineTo(-8.675, -2.0);
   portalShape.closePath();
 
   const tunnelPortalGeo = new THREE.ExtrudeGeometry(portalShape, {
-    depth: 1.4,
+    depth: 1.6,
     bevelEnabled: false,
-    curveSegments: 22,
+    curveSegments: 24,
   });
-  tunnelPortalGeo.translate(0, 0, -0.7);
+  tunnelPortalGeo.translate(0, 0, -0.8);
 
   const portalMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88 });
   const tunnelSignMat = new THREE.MeshStandardMaterial({
@@ -565,30 +655,34 @@ if (uUltraTerrainFx > 0.5) {
     roughness: 0.45,
   });
   const tunnelSignGeo = new THREE.PlaneGeometry(7.8, 1.46);
-  const entrySignL = tunnelSignGeo.clone().translate(-0.625, 10.65, 0.75);
-  const entrySignR = tunnelSignGeo.clone().translate(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, 0.75);
+  const entrySignL = tunnelSignGeo.clone().translate(-0.625, 10.65, 0.85);
+  const entrySignR = tunnelSignGeo.clone().translate(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, 0.85);
   const mergedEntrySignsGeo = mergeGeometries([entrySignL, entrySignR], false) ?? entrySignL;
   entrySignL.dispose();
   entrySignR.dispose();
 
   const exitSignPortalL = tunnelSignGeo.clone();
   exitSignPortalL.rotateY(Math.PI);
-  exitSignPortalL.translate(-0.625, 10.65, -0.75);
+  exitSignPortalL.translate(-0.625, 10.65, -0.85);
   const exitSignPortalR = tunnelSignGeo.clone();
   exitSignPortalR.rotateY(Math.PI);
-  exitSignPortalR.translate(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, -0.75);
+  exitSignPortalR.translate(EXPRESSWAY.ONCOMING_CENTER_X, 10.65, -0.85);
   const mergedExitPortalSignsGeo = mergeGeometries([exitSignPortalL, exitSignPortalR], false) ?? exitSignPortalL;
   exitSignPortalL.dispose();
   exitSignPortalR.dispose();
   tunnelSignGeo.dispose();
 
-  const centerPierGeo = new THREE.BoxGeometry(0.95, 5.6, 20.5);
+  const centerPierGeo = new THREE.BoxGeometry(0.98, 6.2, 23.0);
+  const tunnelEndCapGeo = new THREE.PlaneGeometry(36, 12);
+  const tunnelEndCapMat = new THREE.MeshBasicMaterial({ color: 0x070b11, side: THREE.DoubleSide });
 
   const tunnelPool: THREE.Group[] = [];
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 44; i++) {
     const tGroup = new THREE.Group();
+    tGroup.rotation.order = 'YXZ';
 
     tGroup.add(new THREE.Mesh(mergedTunnelArchesGeo, tunnelWallMat));
+    tGroup.add(new THREE.Mesh(mergedOuterCasingGeo, outerCasingMat));
     tGroup.add(new THREE.Mesh(mergedTunnelLightsGeo, tunnelLightMat));
 
     if (i % 2 === 0) {
@@ -597,8 +691,14 @@ if (uUltraTerrainFx > 0.5) {
     }
 
     const centerPier = new THREE.Mesh(centerPierGeo, portalMat);
-    centerPier.position.set(EXPRESSWAY.MEDIAN_X, 2.7, 0);
+    centerPier.position.set(EXPRESSWAY.MEDIAN_X, 2.6, 0);
     tGroup.add(centerPier);
+
+    const endCap = new THREE.Mesh(tunnelEndCapGeo, tunnelEndCapMat);
+    endCap.position.set(EXPRESSWAY.MEDIAN_X, 4.4, -10.8);
+    endCap.visible = false;
+    tGroup.add(endCap);
+    tGroup.userData.tunnelEndCap = endCap;
 
     const portalEntry = new THREE.Group();
     portalEntry.position.set(0, 0, 10);
@@ -1388,10 +1488,10 @@ if (uUltraTerrainFx > 0.5) {
     emissiveMap: textures.farCityEmissive,
     emissiveIntensity: 0,
   });
-  const farCityMesh = new THREE.InstancedMesh(farCityGeo, farCityMat, 260);
-  farCityMesh.userData.maxCount = 260;
+  const farCityMesh = new THREE.InstancedMesh(farCityGeo, farCityMat, 560);
+  farCityMesh.userData.maxCount = 560;
   farCityMesh.frustumCulled = false;
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 560; i++) {
     farCityMesh.setColorAt(i, cityTint);
   }
   if (farCityMesh.instanceColor) farCityMesh.instanceColor.needsUpdate = true;

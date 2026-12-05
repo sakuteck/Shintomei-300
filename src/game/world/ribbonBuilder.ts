@@ -31,6 +31,7 @@ import {
   roadCenterX,
   roadElevationDY,
   roadElevationY,
+  smoothstep,
 } from './routeGeometry';
 import { WorldSceneryAssets } from './sceneryBuilders';
 import {
@@ -724,85 +725,93 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           const nextInTunnel = isTunnelAt(midS20 + 20);
           (tGroup.userData.portalEntry as THREE.Group).visible = !prevInTunnel;
           (tGroup.userData.portalExit as THREE.Group).visible = !nextInTunnel;
+          if (tGroup.userData.tunnelEndCap) {
+            (tGroup.userData.tunnelEndCap as THREE.Mesh).visible = nextInTunnel && midS20 + 20 >= maxS;
+          }
         }
       }
 
-      if (visibleLargeProp && propActive && urbanW > 0.25 && !inTunnel && segIndex % 5 === 0) {
-        const hashU = Math.abs(Math.sin(segIndex * 19.31) * 43758.5);
-        const uFrac = hashU - Math.floor(hashU);
-        const uFrac2 = (hashU * 2.71) % 1;
-        const uFrac3 = (hashU * 5.33) % 1;
-        const blockId = Math.floor(Math.max(0, midS) / 110);
+      if (visibleLargeProp && propActive && urbanW > 0.06 && !inTunnel && segIndex % 5 === 0) {
+        const nearHorizonEase = 1 - smoothstep(maxS - 190, maxS - 15, midS);
+        const urbanEase = smoothstep(0.06, 0.36, urbanW);
+        const buildingScaleEnv = urbanEase * nearHorizonEase;
+        if (buildingScaleEnv > 0.02) {
+          const hashU = Math.abs(Math.sin(segIndex * 19.31) * 43758.5);
+          const uFrac = hashU - Math.floor(hashU);
+          const uFrac2 = (hashU * 2.71) % 1;
+          const uFrac3 = (hashU * 5.33) % 1;
+          const blockId = Math.floor(Math.max(0, midS) / 110);
 
-        const cityLeftBlocked = midInRamp || Boolean(midProf.milestone) || (jctDs > -140 && jctDs < 165);
-        const cityRightBlocked = jctDs > -140 && jctDs < 215;
-        const jctRightInnerCap = jctDs >= 215 && jctDs < 440;
+          const cityLeftBlocked = midInRamp || Boolean(midProf.milestone) || (jctDs > -140 && jctDs < 165);
+          const cityRightBlocked = jctDs > -140 && jctDs < 215;
+          const jctRightInnerCap = jctDs >= 215 && jctDs < 440;
 
-        const cityFacMax = getMaxCount(assets.cityFactoryMesh);
-        const cityManMax = getMaxCount(assets.cityMansionMesh);
-        const cityTowMax = getMaxCount(assets.cityTowerMesh);
+          const cityFacMax = getMaxCount(assets.cityFactoryMesh);
+          const cityManMax = getMaxCount(assets.cityMansionMesh);
+          const cityTowMax = getMaxCount(assets.cityTowerMesh);
 
-        const placeCitySide = (isLeft: boolean) => {
-          const profB = getMidProf();
-          const arrX = isLeft ? profB.lx : profB.rx;
-          const arrY = isLeft ? profB.ly : profB.ry;
-          const sign = isLeft ? -1 : 1;
-          const sideSeed = Math.abs(segIndex) * 7 + (isLeft ? 3 : 11);
-          const blockTheme = (blockId + (isLeft ? 0 : 1)) % 4;
-          const shadeVar = 0.93 + (sideSeed % 5) * 0.025;
+          const placeCitySide = (isLeft: boolean) => {
+            const profB = getMidProf();
+            const arrX = isLeft ? profB.lx : profB.rx;
+            const arrY = isLeft ? profB.ly : profB.ry;
+            const sign = isLeft ? -1 : 1;
+            const sideSeed = Math.abs(segIndex) * 7 + (isLeft ? 3 : 11);
+            const blockTheme = (blockId + (isLeft ? 0 : 1)) % 4;
+            const shadeVar = 0.93 + (sideSeed % 5) * 0.025;
 
-          const offNear = sign * ((isLeft ? 34 : 44) + uFrac * 18);
-          const hitNear = sampleProfileYAndSlope(arrX, arrY, offNear, isLeft);
-          if (hitNear.y >= profB.tcy - 12 && Math.abs(hitNear.slope) < 0.55) {
-            if (uFrac2 > 0.45 && cityFacIdx < cityFacMax) {
-              _dummy.position.set(profB.tcx + profB.tRightX * offNear, hitNear.y - 0.35, -midS + profB.tRightZ * offNear);
-              _dummy.rotation.set(0, yaw + (isLeft ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
-              _dummy.scale.set(0.85 + uFrac * 0.35, (0.75 + uFrac3 * 0.5) * urbanW, 0.85 + uFrac2 * 0.35);
-              _dummy.updateMatrix();
-              assets.cityFactoryMesh.setMatrixAt(cityFacIdx, _dummy.matrix);
-              _cityTint.setHex(FACTORY_BLOCK_PALETTE[blockTheme % FACTORY_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
-              assets.cityFactoryMesh.setColorAt(cityFacIdx, _cityTint);
-              cityFacIdx++;
-            } else if (cityManIdx < cityManMax) {
-              _dummy.position.set(profB.tcx + profB.tRightX * offNear, hitNear.y - 0.35, -midS + profB.tRightZ * offNear);
-              _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
-              _dummy.scale.set(0.9 + uFrac2 * 0.35, (0.65 + uFrac3 * 0.55) * urbanW, 0.9 + uFrac * 0.3);
-              _dummy.updateMatrix();
-              assets.cityMansionMesh.setMatrixAt(cityManIdx, _dummy.matrix);
-              _cityTint.setHex(MANSION_BLOCK_PALETTE[blockTheme % MANSION_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
-              assets.cityMansionMesh.setColorAt(cityManIdx, _cityTint);
-              cityManIdx++;
+            const offNear = sign * ((isLeft ? 34 : 44) + uFrac * 18);
+            const hitNear = sampleProfileYAndSlope(arrX, arrY, offNear, isLeft);
+            if (hitNear.y >= profB.tcy - 12 && Math.abs(hitNear.slope) < 0.55) {
+              if (uFrac2 > 0.45 && cityFacIdx < cityFacMax) {
+                _dummy.position.set(profB.tcx + profB.tRightX * offNear, hitNear.y - 0.35, -midS + profB.tRightZ * offNear);
+                _dummy.rotation.set(0, yaw + (isLeft ? Math.PI * 0.5 : -Math.PI * 0.5), 0);
+                _dummy.scale.set(0.85 + uFrac * 0.35, (0.75 + uFrac3 * 0.5) * buildingScaleEnv, 0.85 + uFrac2 * 0.35);
+                _dummy.updateMatrix();
+                assets.cityFactoryMesh.setMatrixAt(cityFacIdx, _dummy.matrix);
+                _cityTint.setHex(FACTORY_BLOCK_PALETTE[blockTheme % FACTORY_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+                assets.cityFactoryMesh.setColorAt(cityFacIdx, _cityTint);
+                cityFacIdx++;
+              } else if (cityManIdx < cityManMax) {
+                _dummy.position.set(profB.tcx + profB.tRightX * offNear, hitNear.y - 0.35, -midS + profB.tRightZ * offNear);
+                _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
+                _dummy.scale.set(0.9 + uFrac2 * 0.35, (0.65 + uFrac3 * 0.55) * buildingScaleEnv, 0.9 + uFrac * 0.3);
+                _dummy.updateMatrix();
+                assets.cityMansionMesh.setMatrixAt(cityManIdx, _dummy.matrix);
+                _cityTint.setHex(MANSION_BLOCK_PALETTE[blockTheme % MANSION_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+                assets.cityMansionMesh.setColorAt(cityManIdx, _cityTint);
+                cityManIdx++;
+              }
             }
-          }
 
-          const rawFarDist = (isLeft ? 74 : 84) + uFrac2 * 38;
-          const offFar = sign * (jctRightInnerCap && !isLeft ? Math.min(96, rawFarDist) : rawFarDist);
-          const hitFar = sampleProfileYAndSlope(arrX, arrY, offFar, isLeft);
-          if (hitFar.y >= profB.tcy - 14 && Math.abs(hitFar.slope) < 0.65) {
-            if (uFrac3 > 0.42 && cityTowIdx < cityTowMax) {
-              _dummy.position.set(profB.tcx + profB.tRightX * offFar, hitFar.y - 0.45, -midS + profB.tRightZ * offFar);
-              _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
-              _dummy.scale.set(0.85 + uFrac * 0.4, (0.75 + uFrac2 * 0.7) * urbanW, 0.85 + uFrac3 * 0.4);
-              _dummy.updateMatrix();
-              assets.cityTowerMesh.setMatrixAt(cityTowIdx, _dummy.matrix);
-              _cityTint.setHex(TOWER_BLOCK_PALETTE[blockTheme % TOWER_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
-              assets.cityTowerMesh.setColorAt(cityTowIdx, _cityTint);
-              cityTowIdx++;
-            } else if (cityManIdx < cityManMax) {
-              _dummy.position.set(profB.tcx + profB.tRightX * offFar, hitFar.y - 0.4, -midS + profB.tRightZ * offFar);
-              _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
-              _dummy.scale.set(1.0 + uFrac3 * 0.35, (0.8 + uFrac * 0.55) * urbanW, 0.95 + uFrac2 * 0.35);
-              _dummy.updateMatrix();
-              assets.cityMansionMesh.setMatrixAt(cityManIdx, _dummy.matrix);
-              _cityTint.setHex(MANSION_BLOCK_PALETTE[(blockTheme + 1) % MANSION_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
-              assets.cityMansionMesh.setColorAt(cityManIdx, _cityTint);
-              cityManIdx++;
+            const rawFarDist = (isLeft ? 74 : 84) + uFrac2 * 38;
+            const offFar = sign * (jctRightInnerCap && !isLeft ? Math.min(96, rawFarDist) : rawFarDist);
+            const hitFar = sampleProfileYAndSlope(arrX, arrY, offFar, isLeft);
+            if (hitFar.y >= profB.tcy - 14 && Math.abs(hitFar.slope) < 0.65) {
+              if (uFrac3 > 0.42 && cityTowIdx < cityTowMax) {
+                _dummy.position.set(profB.tcx + profB.tRightX * offFar, hitFar.y - 0.45, -midS + profB.tRightZ * offFar);
+                _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
+                _dummy.scale.set(0.85 + uFrac * 0.4, (0.75 + uFrac2 * 0.7) * buildingScaleEnv, 0.85 + uFrac3 * 0.4);
+                _dummy.updateMatrix();
+                assets.cityTowerMesh.setMatrixAt(cityTowIdx, _dummy.matrix);
+                _cityTint.setHex(TOWER_BLOCK_PALETTE[blockTheme % TOWER_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+                assets.cityTowerMesh.setColorAt(cityTowIdx, _cityTint);
+                cityTowIdx++;
+              } else if (cityManIdx < cityManMax) {
+                _dummy.position.set(profB.tcx + profB.tRightX * offFar, hitFar.y - 0.4, -midS + profB.tRightZ * offFar);
+                _dummy.rotation.set(0, yaw + (isLeft ? 0 : Math.PI), 0);
+                _dummy.scale.set(1.0 + uFrac3 * 0.35, (0.8 + uFrac * 0.55) * buildingScaleEnv, 0.95 + uFrac2 * 0.35);
+                _dummy.updateMatrix();
+                assets.cityMansionMesh.setMatrixAt(cityManIdx, _dummy.matrix);
+                _cityTint.setHex(MANSION_BLOCK_PALETTE[(blockTheme + 1) % MANSION_BLOCK_PALETTE.length]).multiplyScalar(shadeVar);
+                assets.cityMansionMesh.setColorAt(cityManIdx, _cityTint);
+                cityManIdx++;
+              }
             }
-          }
-        };
+          };
 
-        if (!cityLeftBlocked) placeCitySide(true);
-        if (!cityRightBlocked) placeCitySide(false);
+          if (!cityLeftBlocked) placeCitySide(true);
+          if (!cityRightBlocked) placeCitySide(false);
+        }
       }
 
       const nearLocalSignal = (testS: number, clearanceM: number): boolean => {
@@ -1026,15 +1035,18 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           side < 0,
         );
         if (groundHit.y >= pylonProfile.tcy - 8) {
-          _dummy.position.set(
-            pylonProfile.tcx + pylonProfile.tRightX * pylonOffX,
-            groundHit.y - 0.35,
-            -midS + pylonProfile.tRightZ * pylonOffX,
-          );
-          _dummy.rotation.set(0, (segIndex * 0.4) % Math.PI, 0);
-          _dummy.scale.set(1, 1, 1);
-          _dummy.updateMatrix();
-          assets.pylonMesh.setMatrixAt(pylonIdx++, _dummy.matrix);
+          const pylonFade = 1 - smoothstep(maxS - 110, maxS - 12, midS);
+          if (pylonFade > 0.03) {
+            _dummy.position.set(
+              pylonProfile.tcx + pylonProfile.tRightX * pylonOffX,
+              groundHit.y - 0.35,
+              -midS + pylonProfile.tRightZ * pylonOffX,
+            );
+            _dummy.rotation.set(0, (segIndex * 0.4) % Math.PI, 0);
+            _dummy.scale.set(1, pylonFade, 1);
+            _dummy.updateMatrix();
+            assets.pylonMesh.setMatrixAt(pylonIdx++, _dummy.matrix);
+          }
         }
       }
 
@@ -1104,7 +1116,8 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           }
         };
 
-        if (!skipLeftTrees) {
+        const treeHorizonFade = 1 - smoothstep(maxS - 95, maxS - 8, midS);
+        if (!skipLeftTrees && treeHorizonFade > 0.04) {
           for (let k = 0; k < 3; k++) {
             const treeS = midS - (k - 1) * 6.8;
             if (nearLocalSignal(treeS, 28)) continue;
@@ -1115,7 +1128,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             const hit = sampleProfileYAndSlope(treeProf.lx, treeProf.ly, off, true);
             if (hit.y < treeProf.tcy - 8.5 || Math.abs(hit.slope) > 0.95) continue;
 
-            const scale = 0.84 + ((frac2 + k * 0.27) % 0.62);
+            const scale = (0.84 + ((frac2 + k * 0.27) % 0.62)) * treeHorizonFade;
             const leanX = (frac3 - 0.5) * 0.05;
             const leanZ = (frac1 - 0.5) * 0.05;
             _dummy.position.set(treeProf.tcx + treeProf.tRightX * off, hit.y - 0.14, -treeS + treeProf.tRightZ * off);
@@ -1126,7 +1139,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
           }
         }
 
-        if (!skipRightTrees) {
+        if (!skipRightTrees && treeHorizonFade > 0.04) {
           for (let k = 0; k < 3; k++) {
             const treeS = midS - (k - 1) * 7.2;
             if (nearLocalSignal(treeS, 28)) continue;
@@ -1137,7 +1150,7 @@ export function rebuildWorldRibbons(assets: WorldSceneryAssets, baseSeg: number)
             const hit = sampleProfileYAndSlope(treeProf.rx, treeProf.ry, off, false);
             if (hit.y < treeProf.tcy - 8.5 || Math.abs(hit.slope) > 0.95) continue;
 
-            const scale = 0.84 + ((frac1 + k * 0.29) % 0.62);
+            const scale = (0.84 + ((frac1 + k * 0.29) % 0.62)) * treeHorizonFade;
             const leanX = (frac2 - 0.5) * 0.05;
             const leanZ = (frac3 - 0.5) * 0.05;
             _dummy.position.set(treeProf.tcx + treeProf.tRightX * off, hit.y - 0.14, -treeS + treeProf.tRightZ * off);
@@ -1330,13 +1343,20 @@ export function rebuildFarCitySkyline(assets: WorldSceneryAssets, playerS: numbe
   const maxCount = getMaxCount(assets.farCityMesh);
   let idx = 0;
 
-  // Fill outer skyline flanks alongside near ribbon (260..640m ahead) and full corridor horizon (640..1860m ahead)
-  const nearAheadStart = Math.max(240, Math.floor((playerS + 240) / 56) * 56);
-  const horizonEnd = Math.min(ROUTE_TOTAL_LENGTH_M + 400, playerS + 1860);
+  // Deep far-horizon skyline (200..2650m ahead) with smooth near/far height blending to eliminate pop-in
+  const stepM = 44;
+  const nearAheadStart = Math.max(200, Math.floor((playerS + 200) / stepM) * stepM);
+  const horizonEnd = Math.min(ROUTE_TOTAL_LENGTH_M + 550, playerS + 2650);
 
-  for (let s = nearAheadStart; s <= horizonEnd && idx < maxCount; s += 56) {
+  for (let s = nearAheadStart; s <= horizonEnd && idx < maxCount; s += stepM) {
     const urbanW = getUrbanDensityAt(s);
-    if (urbanW <= 0.14 || isTunnelAt(s)) continue;
+    if (urbanW <= 0.05 || isTunnelAt(s)) continue;
+
+    const horizonFade = 1 - smoothstep(playerS + 2150, playerS + 2650, s);
+    if (horizonFade <= 0.02) continue;
+    const outerNearRamp = smoothstep(playerS + 180, playerS + 280, s);
+    const innerOverlapBlend = smoothstep(playerS + 460, playerS + 640, s);
+    const urbanEase = smoothstep(0.05, 0.35, urbanW);
 
     const dx = roadCenterDX(s);
     const lenXZ = Math.hypot(dx, 1);
@@ -1346,7 +1366,6 @@ export function rebuildFarCitySkyline(assets: WorldSceneryAssets, playerS: numbe
     const baseY = roadElevationY(s) - 7.5;
     const yaw = -Math.atan2(dx, 1);
 
-    const isBeyondNearRibbon = s >= playerS + 640;
     const jct = getMilestoneNear(s, 450, 'jct');
     const jctDs = jct ? jct.ds : 9999;
 
@@ -1356,11 +1375,11 @@ export function rebuildFarCitySkyline(assets: WorldSceneryAssets, playerS: numbe
     const f3 = (hash * 7.41) % 1;
     const blockTheme = Math.floor(s / 140) % TOWER_BLOCK_PALETTE.length;
 
-    const placeFarTower = (sideSign: -1 | 1, latDist: number, heightScale: number, tierVar: number) => {
-      if (idx >= maxCount) return;
+    const placeFarTower = (sideSign: -1 | 1, latDist: number, heightScale: number, tierVar: number, distEnv: number) => {
+      if (idx >= maxCount || distEnv <= 0.02) return;
       const wX = 15 + tierVar * 12;
       const wZ = 15 + ((tierVar * 1.7) % 1) * 12;
-      const hY = (24 + tierVar * 56) * heightScale * urbanW;
+      const hY = (24 + tierVar * 56) * heightScale * urbanEase * horizonFade * distEnv;
       const off = sideSign * latDist;
       _dummy.position.set(cx + rX * off, baseY, -s + rZ * off);
       _dummy.rotation.set(0, yaw + (tierVar > 0.5 ? Math.PI * 0.5 : 0), 0);
@@ -1375,21 +1394,19 @@ export function rebuildFarCitySkyline(assets: WorldSceneryAssets, playerS: numbe
       idx++;
     };
 
-    // Left outer skyline bank (always clear for s >= 240m or outer flanks)
     const leftOuterAllowed = jctDs < -120 || jctDs > 190;
     if (leftOuterAllowed) {
-      placeFarTower(-1, 142 + f1 * 95, 0.85 + f2 * 0.45, f3);
-      if (isBeyondNearRibbon) {
-        placeFarTower(-1, 48 + f2 * 64, 0.72 + f3 * 0.42, (f1 + 0.37) % 1);
+      placeFarTower(-1, 142 + f1 * 95, 0.85 + f2 * 0.45, f3, outerNearRamp);
+      if (innerOverlapBlend > 0.03) {
+        placeFarTower(-1, 48 + f2 * 64, 0.72 + f3 * 0.42, (f1 + 0.37) % 1, innerOverlapBlend);
       }
     }
 
-    // Right outer skyline bank (keep well outside Tier 1 / oncoming JCT ramps when s < 440)
     const rightOuterAllowed = jctDs < -120 || jctDs > 430;
     if (rightOuterAllowed) {
-      placeFarTower(1, 146 + f2 * 98, 0.88 + f3 * 0.48, f1);
-      if (isBeyondNearRibbon) {
-        placeFarTower(1, 52 + f3 * 68, 0.75 + f1 * 0.45, (f2 + 0.51) % 1);
+      placeFarTower(1, 146 + f2 * 98, 0.88 + f3 * 0.48, f1, outerNearRamp);
+      if (innerOverlapBlend > 0.03) {
+        placeFarTower(1, 52 + f3 * 68, 0.75 + f1 * 0.45, (f2 + 0.51) % 1, innerOverlapBlend);
       }
     }
   }

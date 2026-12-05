@@ -340,6 +340,90 @@ function addStraddlePortalBent(
   group.add(bent);
 }
 
+function createJctDeckAsphaltTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#252930';
+  ctx.fillRect(0, 0, size, size);
+
+  // Deterministic porous asphalt aggregate grain matching main expressway roadAlbedo
+  for (let i = 0; i < 12000; i++) {
+    const hx = (Math.sin(i * 12.9898 + 1.23) * 43758.5453) % 1;
+    const hy = (Math.sin(i * 78.233 + 4.56) * 28411.1731) % 1;
+    const x = Math.abs(hx) * size;
+    const y = Math.abs(hy) * size;
+    const v = 26 + (i % 24);
+    ctx.fillStyle = `rgb(${v}, ${v + 2}, ${v + 5})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle dual-lane tire wear tracks
+  for (const cx of [size * 0.22, size * 0.38, size * 0.62, size * 0.78]) {
+    const grad = ctx.createLinearGradient(cx - 22, 0, cx + 22, 0);
+    grad.addColorStop(0, 'rgba(11,13,17,0)');
+    grad.addColorStop(0.5, 'rgba(11,13,17,0.42)');
+    grad.addColorStop(1, 'rgba(11,13,17,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - 22, 0, 44, size);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+function addDashedLaneStripes(
+  group: THREE.Group,
+  curve: THREE.CatmullRomCurve3,
+  lateralOffsets: number[],
+  tStart: number,
+  tEnd: number,
+  stripeMat: THREE.Material,
+  yOffset = 0.036,
+): void {
+  const len = curve.getLength();
+  const dashStepM = 16;
+  const count = Math.max(4, Math.floor(((tEnd - tStart) * len) / dashStepM));
+  const totalInstances = count * lateralOffsets.length;
+  const dashGeo = new THREE.PlaneGeometry(0.16, 6.2);
+  dashGeo.rotateX(-Math.PI / 2);
+  const inst = new THREE.InstancedMesh(dashGeo, stripeMat, totalInstances);
+  const dummy = new THREE.Object3D();
+  const up = new THREE.Vector3(0, 1, 0);
+  let idx = 0;
+
+  for (let i = 0; i < count; i++) {
+    const t = THREE.MathUtils.lerp(tStart, tEnd, (i + 0.5) / count);
+    const pt = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t).normalize();
+    const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const yaw = Math.atan2(-tan.x, -tan.z);
+    const pitch = Math.asin(THREE.MathUtils.clamp(tan.y, -0.9, 0.9));
+
+    for (const lat of lateralOffsets) {
+      dummy.position.set(
+        pt.x + right.x * lat,
+        pt.y + yOffset,
+        pt.z + right.z * lat,
+      );
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(pitch, yaw, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(idx++, dummy.matrix);
+    }
+  }
+  inst.count = idx;
+  inst.instanceMatrix.needsUpdate = true;
+  group.add(inst);
+}
+
 function buildAuxiliaryViaductDeck(
   group: THREE.Group,
   curve: THREE.CatmullRomCurve3,
@@ -353,12 +437,14 @@ function buildAuxiliaryViaductDeck(
     girderMat: THREE.Material;
     parapetMat: THREE.Material;
     asphaltMat: THREE.Material;
+    highwayAsphaltMat?: THREE.Material;
     steelMat: THREE.Material;
     lampGlowMat: THREE.Material;
     screenMat: THREE.Material;
     stripeMat: THREE.Material;
   },
   skipLampIndices?: number[],
+  useHighwayAsphalt = false,
 ): void {
   const deckGeo = buildExtrudedRibbonFromCurve(curve, steps, halfWidth + 0.45, -0.05, 0.95);
   group.add(new THREE.Mesh(deckGeo, mats.concreteMat));
@@ -381,8 +467,19 @@ function buildAuxiliaryViaductDeck(
     group.add(new THREE.Mesh(buildExtrudedRibbonFromCurve(curve, steps, 2.35, -0.9, 1.35), mats.girderMat));
   }
 
-  const asphaltGeo = buildExtrudedRibbonFromCurve(curve, steps, halfWidth, 0.02, 0);
-  group.add(new THREE.Mesh(asphaltGeo, mats.asphaltMat));
+  const asphaltRepeatY = Math.max(10, Math.round(curve.getLength() / 20));
+  const asphaltGeo = buildVariableWidthRibbonFromCurve(
+    curve,
+    steps,
+    () => -halfWidth,
+    () => halfWidth,
+    0.02,
+    0,
+    asphaltRepeatY,
+  );
+  const deckAsphaltMat =
+    useHighwayAsphalt && mats.highwayAsphaltMat ? mats.highwayAsphaltMat : mats.asphaltMat;
+  group.add(new THREE.Mesh(asphaltGeo, deckAsphaltMat));
 
   const up = new THREE.Vector3(0, 1, 0);
   const makeOffsetCurve = (latOffset: number, tMin = 0, tMax = 1, segs = 40) => {
@@ -414,11 +511,13 @@ function buildAuxiliaryViaductDeck(
       const stripeCurve = makeOffsetCurve(sx, 0, 1, 32);
       group.add(new THREE.Mesh(buildExtrudedRibbonFromCurve(stripeCurve, 48, 0.09, 0.035, 0), mats.stripeMat));
     }
-  } else {
+    addDashedLaneStripes(group, curve, [-halfWidth * 0.52, halfWidth * 0.52], 0.02, 0.98, mats.stripeMat, 0.036);
+  } else if (!useHighwayAsphalt) {
     for (const sx of [-halfWidth + 0.3, halfWidth - 0.3]) {
       const stripeCurve = makeOffsetCurve(sx, 0, 1, 32);
       group.add(new THREE.Mesh(buildExtrudedRibbonFromCurve(stripeCurve, 44, 0.08, 0.035, 0), mats.stripeMat));
     }
+    addDashedLaneStripes(group, curve, [0], 0.02, 0.98, mats.stripeMat, 0.036);
   }
 
   // Viaduct streetlamps along deck
@@ -486,18 +585,32 @@ export function createJctOverpass(
   const darkConcreteMat = new THREE.MeshStandardMaterial({ color: 0x525b66, roughness: 0.88 });
   const girderMat = new THREE.MeshStandardMaterial({ color: 0x3b4d63, roughness: 0.55, metalness: 0.5 });
   const parapetMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.8 });
+  const jctDeckAsphaltTex = createJctDeckAsphaltTexture();
   const asphaltMat = new THREE.MeshStandardMaterial({
-    map: textures?.rampAsphaltTexture ?? null,
-    color: textures ? 0xffffff : 0x262a31,
-    roughness: 0.9,
-  });
-  const highwayAsphaltMat = new THREE.MeshStandardMaterial({
-    map: textures?.roadAlbedo ?? textures?.rampAsphaltTexture ?? null,
+    map: jctDeckAsphaltTex,
     roughnessMap: textures?.roadRoughness ?? null,
     normalMap: textures?.roadNormalTexture ?? null,
     normalScale: new THREE.Vector2(0.45, 0.45),
-    color: textures ? 0xffffff : 0x23272e,
-    roughness: 0.88,
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.06,
+    envMapIntensity: 0.14,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const highwayAsphaltMat = new THREE.MeshStandardMaterial({
+    map: textures?.roadAlbedo ?? jctDeckAsphaltTex,
+    roughnessMap: textures?.roadRoughness ?? null,
+    normalMap: textures?.roadNormalTexture ?? null,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.06,
+    envMapIntensity: 0.14,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.65, roughness: 0.35 });
   const lampGlowMat = new THREE.MeshStandardMaterial({
@@ -512,7 +625,13 @@ export function createJctOverpass(
     transparent: true,
     opacity: 0.36,
   });
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+  const stripeMat = new THREE.MeshStandardMaterial({
+    color: 0xd6dce3,
+    roughness: 0.62,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   const jointMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.6 });
 
   const sharedMats = {
@@ -521,6 +640,7 @@ export function createJctOverpass(
     girderMat,
     parapetMat,
     asphaltMat,
+    highwayAsphaltMat,
     steelMat,
     lampGlowMat,
     screenMat,
@@ -531,6 +651,7 @@ export function createJctOverpass(
   // Smoothly emerges flush from mainline decel lane at t=0 (-20.2 ± 4.0), widens to ±4.6, and flares at t=0.86..1.0 to [-8.375, +7.125]
   const curve = createJctRampCurve();
   const steps = 180;
+  const tier1UvRepeat = Math.max(24, Math.round(curve.getLength() / 20));
 
   const tier1AsphLeft = (t: number) =>
     THREE.MathUtils.lerp(-4.0, -4.6, jctSmoothstep(0.04, 0.18, t)) -
@@ -554,10 +675,12 @@ export function createJctOverpass(
   group.add(new THREE.Mesh(buildExtrudedRibbonFromCurve(curve, steps, 2.85, -0.9, girderThickFn), girderMat));
   group.add(
     new THREE.Mesh(
-      buildVariableWidthRibbonFromCurve(curve, steps, tier1AsphLeft, tier1AsphRight, 0.012, 0, 48),
+      buildVariableWidthRibbonFromCurve(curve, steps, tier1AsphLeft, tier1AsphRight, 0.012, 0, tier1UvRepeat),
       asphaltMat,
     ),
   );
+  addDashedLaneStripes(group, curve, [0], 0.03, 0.85, stripeMat, 0.026);
+  addDashedLaneStripes(group, curve, [-1.875, 1.875], 0.88, 0.99, stripeMat, 0.026);
 
   // Crisp left/right edge white lines on Tier 1 + tapered parapet transition at entry seam
   const up = new THREE.Vector3(0, 1, 0);
@@ -881,6 +1004,8 @@ export function createJctOverpass(
       { t: 0.88, capWidth: 11.2 },
     ],
     sharedMats,
+    undefined,
+    true,
   );
 
   // === PRE-BRANCH CONTINUING 6-LANE DIVIDED EXPRESSWAY EXTENSION (collinear along +36° branch heading!) ===
